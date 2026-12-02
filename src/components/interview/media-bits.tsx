@@ -2,8 +2,9 @@
 import { useEffect, useRef } from "react";
 import { cx } from "@/components/ui";
 
-/** Live, mirrored camera preview. Display only: frames are never captured. */
-export function CameraPreview({ stream, className, label = "Live camera preview (not recorded)" }: { stream: MediaStream | null; className?: string; label?: string }) {
+/** Live, mirrored camera preview. Display only; recording (with consent) happens in the answer recorder. */
+export function CameraPreview({ stream, className, recording = false, label }: { stream: MediaStream | null; className?: string; recording?: boolean; label?: string }) {
+  label ??= recording ? "Live camera preview (recording this answer)" : "Live camera preview (not recorded)";
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const v = ref.current;
@@ -16,7 +17,7 @@ export function CameraPreview({ stream, className, label = "Live camera preview 
     <div className={cx("relative overflow-hidden rounded-2xl bg-[#15130e] ring-1 ring-black/5 shadow-[var(--shadow-card)]", className)}>
       <video ref={ref} aria-label={label} muted playsInline autoPlay className={cx("h-full w-full object-cover -scale-x-100", !hasVideo && "hidden")} />
       {!hasVideo && <div className="absolute inset-0 grid place-items-center text-xs text-white/60 p-3 text-center">Camera off</div>}
-      {hasVideo && <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur"><span className="h-1.5 w-1.5 rounded-full bg-[#e8c972]" />Live · not recorded</span>}
+      {hasVideo && <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur">{recording ? <><span className="h-1.5 w-1.5 rounded-full bg-[#ff5a4f] animate-pulse" />Recording</> : <><span className="h-1.5 w-1.5 rounded-full bg-[#e8c972]" />Live · not recorded</>}</span>}
     </div>
   );
 }

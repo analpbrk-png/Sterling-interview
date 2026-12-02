@@ -2,12 +2,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { brand, DISCLAIMER } from "@/config/brand";
 import { SterlingLogo } from "@/components/brand-mark";
-import { ArrowRight, ShieldCheck, BookUser, CheckCircle2, ClipboardCheck, FileText, IdCard, Link2Off, Mic, Sparkles, UploadCloud, type LucideIcon } from "lucide-react";
+import { ArrowRight, ShieldCheck, BookUser, CheckCircle2, ClipboardCheck, FileText, IdCard, Link2Off, Mic, PencilLine, RotateCcw, Sparkles, UploadCloud, Video, type LucideIcon } from "lucide-react";
 import { Badge, Button, Card, Field, IconTile, Input, Notice, Spinner, Textarea, cx } from "@/components/ui";
 import { InterviewRunner, type RunnerApi, type RunnerQuestion } from "@/components/interview/interview-runner";
 import { parseSessionConfig } from "@/lib/interview/config";
 import { sanitiseResumeContext, type ResumeContext } from "@/lib/ai/context";
-import { audioUploadApi, inviteApi, InviteError, readTokenFromLocation, type OpenResult, type ServerSession } from "@/lib/invite/api";
+import { audioUploadApi, inviteApi, InviteError, readTokenFromLocation, recordingModeOf, type OpenResult, type RecordingMode, type ServerSession } from "@/lib/invite/api";
 
 type Step = "loading" | "invalid" | "welcome" | "cv" | "preparing" | "interview" | "finished" | "exited";
 
@@ -68,9 +68,11 @@ export function InviteFlow() {
   const [error, setError] = useState<{ title: string; text: string } | null>(null);
   const [info, setInfo] = useState<OpenResult["invitation"] | null>(null);
   const [lastSession, setLastSession] = useState<OpenResult["lastSession"]>(null);
+  const [completedAttempts, setCompletedAttempts] = useState(0);
   const [session, setSession] = useState<{ data: ServerSession; questions: RunnerQuestion[] } | null>(null);
   const api = useMemo(() => (token ? inviteApi(token) : null), [token]);
-  const [consent, setConsent] = useState<boolean | null>(null);
+  const [consent, setConsent] = useState<RecordingMode | null>(null);
+  const [changingConsent, setChangingConsent] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
 
@@ -80,12 +82,13 @@ export function InviteFlow() {
       const res = await inviteApi(t).open();
       const receivedAt = Date.now();
       setInfo(res.invitation);
-      setConsent(res.invitation.audioConsent ?? null);
+      setConsent(recordingModeOf(res.invitation));
       setLastSession(res.lastSession);
+      setCompletedAttempts(res.completedAttempts ?? 0);
       if (res.session) {
         setSession({ data: res.session, questions: toRunnerQuestions(res.session, res.serverNow, receivedAt) });
         setStep("interview");
-      } else if (res.lastSession?.status === "completed" && res.invitation.attemptsLeft === 0) {
+      } else if (res.lastSession && res.invitation.attemptsLeft === 0) {
         setStep("finished");
       } else {
         setStep("welcome");
@@ -121,7 +124,7 @@ export function InviteFlow() {
       setStep("interview");
     } catch (e) {
       setError({ title: "Could not prepare the interview", text: e instanceof Error ? e.message : "Please try again." });
-      setStep("cv");
+      setStep(e instanceof InviteError && e.code === "no_attempts" ? "welcome" : "cv");
     }
   }, [api]);
 
@@ -146,6 +149,10 @@ export function InviteFlow() {
       abandon: () => api.abandon(sid).then(() => undefined),
     };
   }, [api, session]);
+
+  // One upload API per session, so re-renders never restart the upload queue.
+  const sessionId = session?.data.id;
+  const uploadApi = useMemo(() => (token && sessionId ? audioUploadApi(token, sessionId) : null), [token, sessionId]);
 
   if (step === "loading") return <Frame><Waiting text="Checking your interview link…" /></Frame>;
   if (step === "invalid" || !info) {
@@ -173,10 +180,11 @@ export function InviteFlow() {
         questions={session.questions}
         identity={{ fullName: info.studentName, studentId: info.studentId }}
         api={runnerApi}
-        audio={info.audioConsent === true && token ? audioUploadApi(token, session.data.id) : null}
+        audio={info.audioConsent === true ? uploadApi : null}
+        video={info.audioConsent === true && info.videoConsent}
         attemptsLeft={info.attemptsLeft}
         onExit={() => setStep("exited")}
-        onAgain={() => { setSession(null); void start(); }}
+        onAgain={() => { setSession(null); setInfo((i) => (i ? { ...i, attemptsUsed: i.attemptsUsed + 1 } : i)); setCompletedAttempts((n) => n + 1); void start(); }}
       />
     );
   }
@@ -188,7 +196,7 @@ export function InviteFlow() {
           <p className="mt-2 text-muted">
             {step === "finished"
               ? `You have completed your mock interview for ${info.courseName} at ${info.universityName}. Your adviser can see your progress.`
-              : info.audioConsent ? "Your camera and microphone are off. Only the audio of your answers was recorded." : "Your camera and microphone are off. Nothing was recorded."}
+              : info.audioConsent ? (info.videoConsent ? "Your camera and microphone are off. Your answers were recorded as video." : "Your camera and microphone are off. Only the audio of your answers was recorded.") : "Your camera and microphone are off. Nothing was recorded."} You can open your link again to practise another time.
           </p>
         </StatusCard>
       </Frame>
@@ -199,20 +207,68 @@ export function InviteFlow() {
 
   if (step === "welcome") {
     const first = info.studentName.split(" ")[0];
-    const saveConsentAndContinue = async () => {
+    const saved = recordingModeOf(info);
+    // A returning student keeps their saved details and recording choice: one click starts a new attempt.
+    const returning = info.attemptsUsed > 0 && saved !== null;
+    const noAttemptsLeft = info.attemptsLeft === 0;
+    const saveConsentAndContinue = async (next: "cv" | "start") => {
       if (!api || consent === null) return;
       setSavingConsent(true);
       setConsentError(null);
       try {
-        await api.consent(consent);
-        setInfo({ ...info, audioConsent: consent });
-        setStep("cv");
+        if (consent !== saved) {
+          await api.consent(consent);
+          setInfo({ ...info, audioConsent: consent !== "none", videoConsent: consent === "video" });
+        }
+        setChangingConsent(false);
+        if (next === "start") void start();
+        else setStep("cv");
       } catch (e) {
         setConsentError(e instanceof Error ? e.message : "Could not save your choice. Please try again.");
       } finally {
         setSavingConsent(false);
       }
     };
+    if (returning) {
+      const attemptNo = info.attemptsUsed + 1;
+      return (
+        <Frame step={1}>
+          <div className="pt-4 sm:pt-10 grid gap-7 animate-rise">
+            <div>
+              <Badge tone="gold" dot><RotateCcw className="size-3" /> Practice again</Badge>
+              <h1 className="mt-4 text-[32px] sm:text-[44px] font-semibold tracking-tight leading-[1.08] text-balance">Welcome back, {first}.<br /><span className="text-gold-gradient">Ready for attempt {attemptNo}?</span></h1>
+              <p className="mt-4 text-[17px] text-muted max-w-xl">Your details are saved. Each attempt gives you a fresh set of questions for {info.courseName} at {info.universityName}.</p>
+            </div>
+            <Card className="overflow-hidden">
+              <div className="brand-rule" />
+              <div className="p-5 sm:p-6 grid gap-3 text-sm">
+                <div className="flex flex-wrap gap-2">
+                  <Badge>ID {info.studentId}</Badge>
+                  <Badge tone="ok" dot>{completedAttempts} completed attempt{completedAttempts === 1 ? "" : "s"}</Badge>
+                  <Badge>{info.attemptsLeft == null ? "Unlimited practice" : `${info.attemptsLeft} attempt${info.attemptsLeft === 1 ? "" : "s"} left`}</Badge>
+                </div>
+                <p className="text-ink-2">Background: {info.resumeStatus === "none" && !info.previousQualification ? "not added" : [info.previousQualification, ...info.resumeContext.qualifications.map((q) => q.title)].filter(Boolean).slice(0, 3).join(" · ") || "saved"}</p>
+                <p className="text-ink-2 flex items-center gap-2">{saved === "video" ? <Video className="size-4 text-accent-fg" /> : <Mic className="size-4 text-accent-fg" />}Recording: {RECORDING_LABEL[saved!]}</p>
+              </div>
+            </Card>
+            {changingConsent && <ConsentCard value={consent} onChange={setConsent} />}
+            {consentError && <Notice tone="danger">{consentError}</Notice>}
+            {error && <Notice tone="danger" title={error.title}>{error.text}</Notice>}
+            {noAttemptsLeft ? (
+              <Notice tone="warn">You have used all attempts on this link. Please contact your adviser if you need another try.</Notice>
+            ) : (
+              <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                <Button size="lg" className="sm:min-w-56" disabled={consent === null || savingConsent} onClick={() => void saveConsentAndContinue("start")}>
+                  {savingConsent ? <><Spinner /> Please wait…</> : <>Start attempt {attemptNo} <ArrowRight /></>}
+                </Button>
+                <Button size="lg" variant="ghost" disabled={savingConsent} onClick={() => void saveConsentAndContinue("cv")}><PencilLine /> Update my background</Button>
+                {!changingConsent && <Button size="lg" variant="ghost" onClick={() => setChangingConsent(true)}>Change recording choice</Button>}
+              </div>
+            )}
+          </div>
+        </Frame>
+      );
+    }
     return (
       <Frame step={1}>
         <div className="pt-4 sm:pt-10 grid gap-7 animate-rise">
@@ -233,21 +289,21 @@ export function InviteFlow() {
             </div>
           </Card>
           <ol className="grid gap-3 sm:grid-cols-2">
-            {([[FileText, "Check your CV details", "so your questions fit your background."], [Mic, "Allow camera and microphone", "camera is never recorded."], [IdCard, "Practise your introduction", "passport, full name and student ID."], [ClipboardCheck, "Answer out loud", "when each answer timer starts."]] as const).map(([I, t, d], i) => (
+            {([[FileText, "Check your CV details", "so your questions fit your background."], [Mic, "Allow camera and microphone", consent === "video" ? "your answers are recorded as video." : "camera is not recorded."], [IdCard, "Practise your introduction", "passport, full name and student ID."], [ClipboardCheck, "Answer out loud", "when each answer timer starts."]] as const).map(([I, t, d], i) => (
               <li key={t} className="flex gap-3 rounded-2xl border border-line bg-surface p-4">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-fg"><I className="size-[18px]" strokeWidth={1.8} /></span>
                 <span className="text-sm"><span className="block font-medium text-ink">{i + 1}. {t}</span><span className="text-muted">{d}</span></span>
               </li>
             ))}
           </ol>
-          {lastSession?.status === "completed" && <Notice tone="ok">You have completed this interview before. You have {info.attemptsLeft} attempt{info.attemptsLeft === 1 ? "" : "s"} left.</Notice>}
+          {lastSession?.status === "completed" && <Notice tone="ok">You have completed this interview before. {info.attemptsLeft == null ? "You can practise as many times as you like." : `You have ${info.attemptsLeft} attempt${info.attemptsLeft === 1 ? "" : "s"} left.`}</Notice>}
           <ConsentCard value={consent} onChange={setConsent} />
           {consentError && <Notice tone="danger">{consentError}</Notice>}
           <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
-            <Button size="lg" className="sm:min-w-56" disabled={consent === null || savingConsent} onClick={() => void saveConsentAndContinue()}>
+            <Button size="lg" className="sm:min-w-56" disabled={consent === null || savingConsent} onClick={() => void saveConsentAndContinue("cv")}>
               {savingConsent ? <><Spinner /> Please wait…</> : <>Start interview <ArrowRight /></>}
             </Button>
-            <p className="text-xs text-muted">{consent === null ? "Choose a recording option above to continue." : consent ? "Audio of your answers will be recorded. No video." : "Practice only: nothing will be recorded."}</p>
+            <p className="text-xs text-muted">{consent === null ? "Choose a recording option above to continue." : RECORDING_HINT[consent]}</p>
           </div>
         </div>
       </Frame>
@@ -353,7 +409,7 @@ function CvStep({ info, api, error, onUpdated, onStart }: {
         <div className="flex flex-col sm:flex-row gap-3">
           <Button size="lg" type="submit" disabled={busy}>{busy ? <><Spinner /> Please wait…</> : <>Continue to camera check <ArrowRight /></>}</Button>
         </div>
-        <p className="text-xs text-muted">Next we prepare all your questions, then check your camera and microphone. {info.audioConsent ? "Only your spoken answers will be recorded." : "Nothing is recorded."}</p>
+        <p className="text-xs text-muted">Next we prepare all your questions, then check your camera and microphone. {info.audioConsent ? (info.videoConsent ? "Your answers will be recorded as video." : "Only your spoken answers will be recorded.") : "Nothing is recorded."} Your details are saved for future attempts.</p>
       </form>
     </div>
   );
@@ -373,11 +429,18 @@ function Waiting({ text, sub }: { text: string; sub?: string }) {
   );
 }
 
+const RECORDING_LABEL: Record<RecordingMode, string> = { video: "video and audio of your answers", audio: "audio of your answers only", none: "nothing recorded" };
+const RECORDING_HINT: Record<RecordingMode, string> = {
+  video: "Your answers will be recorded as video with sound.",
+  audio: "Audio of your answers will be recorded. No video.",
+  none: "Practice only: nothing will be recorded.",
+};
+
 /** Explicit, informed choice before anything is recorded. */
-function ConsentCard({ value, onChange }: { value: boolean | null; onChange: (v: boolean) => void }) {
-  const opt = (v: boolean, title: string, text: string) => (
+function ConsentCard({ value, onChange }: { value: RecordingMode | null; onChange: (v: RecordingMode) => void }) {
+  const opt = (v: RecordingMode, title: string, text: string) => (
     <label className={cx("flex gap-3 rounded-2xl border p-4 cursor-pointer transition", value === v ? "border-accent bg-accent-soft" : "border-line bg-surface hover:border-line-strong")}>
-      <input type="radio" name="audio_consent" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={value === v} onChange={() => onChange(v)} />
+      <input type="radio" name="recording_consent" className="mt-1 h-4 w-4 accent-[var(--accent)]" checked={value === v} onChange={() => onChange(v)} />
       <span className="text-sm"><span className="block font-medium text-ink">{title}</span><span className="text-muted">{text}</span></span>
     </label>
   );
@@ -391,13 +454,14 @@ function ConsentCard({ value, onChange }: { value: boolean | null; onChange: (v:
         </div>
       </div>
       <ul className="grid gap-2 text-sm text-ink-2">
-        <li>• If you agree, the <strong>audio of your spoken answers</strong> is recorded, one recording per question, only while the answer timer runs. Preparation time, the passport practice and your camera are <strong>never recorded</strong>.</li>
+        <li>• If you agree, your answers are recorded, one recording per question, <strong>only while the answer timer runs</strong>. With video, your camera and microphone are recorded; with audio only, just your voice. Preparation time and the passport practice are <strong>never recorded</strong>.</li>
         <li>• Recordings are stored privately and are available only to your authorised advisers, who may transcribe and review them with AI to give you practice feedback.</li>
-        <li>• Recordings are deleted after the retention period set by your adviser. You will not see scores or feedback during the interview.</li>
+        <li>• Recordings are deleted after the retention period set by your adviser. You will not see scores or feedback during the interview. You can change this choice before any later attempt.</li>
       </ul>
-      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Recording choice">
-        {opt(true, "Record my spoken answers", "Your adviser can listen and give feedback.")}
-        {opt(false, "Practise without recording", "Nothing is recorded. Audio playback and analysis will not be available.")}
+      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Recording choice">
+        {opt("video", "Record video and audio", "Your adviser can watch your answers, like a real interview.")}
+        {opt("audio", "Record audio only", "Your adviser can listen and give feedback. No video.")}
+        {opt("none", "Practise without recording", "Nothing is recorded. Playback and analysis will not be available.")}
       </div>
     </Card>
   );

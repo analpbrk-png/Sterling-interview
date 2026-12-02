@@ -84,7 +84,7 @@ export function overallScore(scores: Partial<Record<Dimension, number | null>>):
 }
 
 /** Feedback must stay about the answer. Sentences that judge honesty, credibility, accent or outcomes are removed. */
-const OFF_LIMITS = /\b(honest|dishonest|lying|liar|truthful|genuine(?:ness)?|credib|visa (?:approv|refus|grant|success)|will (?:be|get) (?:approved|accepted|refused|rejected)|admission chances?|accent|pitch|personality|nervous|confiden(?:t|ce))/i;
+export const OFF_LIMITS = /\b(honest|dishonest|lying|liar|truthful|genuine(?:ness)?|credib|visa (?:approv|refus|grant|success)|will (?:be|get) (?:approved|accepted|refused|rejected)|admission chances?|accent|pitch|personality|nervous|confiden(?:t|ce))/i;
 export function cleanList(v: unknown, max = 5): string[] {
   if (!Array.isArray(v)) return [];
   return v

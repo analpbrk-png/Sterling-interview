@@ -118,4 +118,30 @@ do $$ begin
   exception when check_violation then null; end;
 end $$;
 reset role;
+
+-- Repeat practice and video recordings (migration 8).
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000ad', false);
+do $$ declare v record; begin
+  select * into v from public.admin_create_invitation('{"student_name":"Repeat","student_ref":"R1","university_id":"10000000-0000-0000-0000-000000000001","course_id":"20000000-0000-0000-0000-000000000001"}');
+  if (select max_attempts from public.interview_invitations where id = v.id) is not null then raise exception 'FAIL: default should be unlimited attempts'; end if;
+  select * into v from public.admin_create_invitation('{"student_name":"Limited","student_ref":"R2","university_id":"10000000-0000-0000-0000-000000000001","course_id":"20000000-0000-0000-0000-000000000001","max_attempts":"500"}');
+  if (select max_attempts from public.interview_invitations where id = v.id) <> 100 then raise exception 'FAIL: attempts limit not clamped to 100'; end if;
+end $$;
+reset role;
+do $$ declare inv uuid; sid uuid := gen_random_uuid(); qid uuid := gen_random_uuid(); begin
+  select id into inv from public.interview_invitations where student_ref = 'R1';
+  insert into public.interview_sessions (id, invitation_id, status, question_count, university_name, course_name, generation_mode, config, video_consent, audio_consent)
+    values (sid, inv, 'in_progress', 1, 'U', 'C', 'bank_only', '{}', true, true);
+  insert into public.interview_session_questions (id, session_id, position, question_text, origin, prep_seconds, answer_seconds, submission_mode)
+    values (qid, sid, 0, 'Why this course?', 'manual', 5, 60, 'automatic');
+  insert into public.interview_answer_recordings (session_id, session_question_id, storage_path, mime_type, answer_window_ms, has_video, file_size)
+    values (sid, qid, 'x/y/z.webm', 'video/webm', 60000, true, 40000000);
+  begin
+    insert into public.interview_answer_recordings (session_id, session_question_id, storage_path, mime_type, answer_window_ms, has_video)
+      values (sid, qid, 'x/y/w.webm', 'video/webm', 60000, false);
+    raise exception 'FAIL: video file stored without has_video';
+  exception when check_violation then null; when unique_violation then null; end;
+  if not (select 'video/mp4' = any (allowed_mime_types) and file_size_limit = 52428800 from storage.buckets where id = 'interview-audio') then raise exception 'FAIL: bucket not widened for video'; end if;
+end $$;
 select 'ALL INVITATION CHECKS PASSED' as result;

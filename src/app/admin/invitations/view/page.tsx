@@ -43,7 +43,7 @@ export default function InvitationRecord() {
     const list = must(sessions);
     const latest = list[0];
     const questions = latest ? must(await s.from("interview_session_questions").select("id, position, question_text, origin, category_id, prep_seconds, answer_seconds, submission_mode, state, presented_at, answer_started_at, completed_at, completion_method").eq("session_id", latest.id).order("position")) : [];
-    const recs = latest ? must(await s.from("interview_answer_recordings").select("session_question_id, upload_status, recorded_duration_ms, speech_duration_ms, speech_is_estimate").eq("session_id", latest.id)) : [];
+    const recs = latest ? must(await s.from("interview_answer_recordings").select("session_question_id, upload_status, recorded_duration_ms, speech_duration_ms, speech_is_estimate, has_video").eq("session_id", latest.id)) : [];
     return { row, inv: must(inv), sessions: list, docs: must(docs), questions, recs };
   }, [id]);
   useLiveChanges(() => void reload());
@@ -90,7 +90,7 @@ export default function InvitationRecord() {
           />
 
           <Card className="divide-y divide-line" id="questions">
-            <div className="p-4"><h2 className="font-display text-[17px] font-semibold">Question progression</h2><p className="text-sm text-muted">Latest attempt. Answers are not recorded; only timing and completion are shown.</p></div>
+            <div className="p-4"><h2 className="font-display text-[17px] font-semibold">Question progression</h2><p className="text-sm text-muted">Latest attempt{sessions.length > 1 ? ` (attempt ${sessions.length})` : ""}. Recordings, transcripts and feedback are on the analysis page.</p></div>
             {questions.length ? questions.map((q) => (
               <div key={q.position} className={`p-4 sm:px-5 flex gap-3 ${q.position === row.current_position ? "bg-accent-soft" : ""}`}>
                 <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-semibold text-ink-2 tabular-nums">{q.position + 1}</span>
@@ -104,6 +104,7 @@ export default function InvitationRecord() {
                       const r = recByQ.get(q.id);
                       if (!r) return q.state === "completed" || q.state === "timed_out" ? <Badge>Not recorded</Badge> : null;
                       if (r.upload_status !== "uploaded") return <Badge tone="warn">Recording {r.upload_status}</Badge>;
+                      if (r.has_video) return <Badge tone="gold">Video {((r.recorded_duration_ms ?? 0) / 1000).toFixed(1)}s</Badge>;
                       return <Badge tone="gold">Spoke {r.speech_duration_ms != null ? `${(r.speech_duration_ms / 1000).toFixed(1)}s${r.speech_is_estimate ? " (est.)" : ""}` : "—"} of {((r.recorded_duration_ms ?? 0) / 1000).toFixed(1)}s recorded</Badge>;
                     })()}
                     {q.completion_method && <Badge>{q.completion_method === "early" ? "finished early" : q.completion_method}</Badge>}
@@ -126,7 +127,7 @@ export default function InvitationRecord() {
               ["Link opened", formatDate(row.last_opened_at)],
               ["Interview started", formatDate(row.started_at)],
               ["Completed", formatDate(row.completed_at)],
-              ["Attempts", `${row.attempts_used} of ${row.max_attempts} used`],
+              ["Attempts", row.max_attempts == null ? `${row.attempts_used} used · unlimited` : `${row.attempts_used} of ${row.max_attempts} used`],
               ["Link", row.revoked_at ? `Revoked ${formatDate(row.revoked_at)}` : "Active"],
             ] as const).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3 border-b border-line last:border-0 pb-2.5 last:pb-0"><span className="text-muted shrink-0">{k}</span><span className="text-right font-medium min-w-0 break-words">{v}</span></div>
@@ -151,11 +152,12 @@ export default function InvitationRecord() {
           {sessions.length > 0 && (
             <Card className="p-5 sm:p-6 grid gap-2 text-sm">
               <h2 className="font-display text-[17px] font-semibold">Attempts</h2>
+              <p className="text-xs text-muted -mt-1">Same student record and link for every attempt. Open an attempt to see its recordings and feedback.</p>
               {sessions.map((s, i) => (
-                <div key={s.id} className="flex justify-between gap-2">
-                  <span>#{sessions.length - i} · {formatDate(s.created_at)}</span>
+                <Link key={s.id} href={`/admin/invitations/analysis/?id=${row.id}&session=${s.id}`} className="flex justify-between gap-2 rounded-lg px-2 py-1.5 -mx-2 hover:bg-surface-2">
+                  <span className="font-medium">Attempt {sessions.length - i} <span className="font-normal text-muted">· {formatDate(s.created_at)}</span></span>
                   <span className="text-muted">{STATUS_LABEL[s.status]}{s.duration_seconds != null ? ` · ${formatDuration(s.duration_seconds)}` : ""}</span>
-                </div>
+                </Link>
               ))}
               {sessions[0]?.generation_notice && <p className="text-xs text-warn">{sessions[0].generation_notice}</p>}
             </Card>

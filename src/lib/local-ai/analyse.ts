@@ -7,6 +7,7 @@
  */
 import { chatJson, MODEL_LABEL } from "./engine";
 import { BANDS, buildAnalysis, type AnswerAnalysis, type ModelScores, type SpeechMetrics } from "@/lib/analysis/rubric";
+import { cleanSuggestions, type RawSuggestions, type Suggestions } from "@/lib/analysis/suggestions";
 
 const dim = { type: "object", properties: { score: { type: "integer" }, reason: { type: "string" } }, required: ["score", "reason"] };
 const SCHEMA = {
@@ -60,4 +61,42 @@ export async function analyseAnswerLocally(ctx: AnalysisContext, metrics: Speech
   const user = `<question>\n${ctx.question}\n</question>\n<transcript>\n${ctx.transcript.slice(0, 4000)}\n</transcript>\n<verified_facts>\n${facts}\n</verified_facts>`;
   const raw = await chatJson<ModelScores>(SYSTEM, user, SCHEMA, { temperature: 0, maxTokens: 900 });
   return { ...buildAnalysis(raw, metrics), model: MODEL_LABEL };
+}
+
+const SUGGEST_SCHEMA = {
+  type: "object",
+  properties: {
+    grammar: {
+      type: "array",
+      items: { type: "object", properties: { original: { type: "string" }, corrected: { type: "string" }, why: { type: "string" } }, required: ["original", "corrected", "why"] },
+    },
+    improved_answer: { type: "string" },
+  },
+  required: ["grammar", "improved_answer"],
+};
+
+const SUGGEST_SYSTEM = `You help a student improve a spoken answer in a UK university interview practice.
+You receive the interview question, a machine transcript of the student's answer, and verified facts.
+1. grammar: up to 6 corrections of real grammar, word-choice or sentence-structure mistakes in the transcript.
+   - "original" must be copied exactly from the transcript (a short phrase or one sentence).
+   - "corrected" says the same thing in correct, natural British English, keeping the student's words where possible.
+   - "why" is one short explanation, e.g. "past tense needed".
+   - Ignore filler words (um, uh, like) and words that look like transcription mistakes. If the English is correct, return an empty list.
+2. improved_answer: a strong spoken answer to the question in the first person, 80 to 150 words.
+   - Keep the student's own points and facts, improve the structure: direct answer first, then reasons and an example, then a short conclusion.
+   - Use only facts from the transcript or the verified facts. Where a specific detail would help but is not given, write a placeholder in square brackets such as [name one module] or [your project]. Never invent names, grades, dates, money amounts, employers or other universities.
+   - If the transcript is empty or very short, write the answer from the verified facts using placeholders.
+Never comment on honesty, credibility, accent, personality or visa/admission outcomes.`;
+
+/** Grammar corrections and a model answer for one transcript, checked before use. */
+export async function suggestImprovementsLocally(ctx: AnalysisContext): Promise<Suggestions> {
+  const facts = [
+    `University: ${ctx.university}`,
+    `Course: ${ctx.course}`,
+    ctx.verifiedModules.length ? `Verified course modules: ${ctx.verifiedModules.slice(0, 12).join("; ")}` : "Verified course modules: none provided",
+    ctx.background.length ? `Student background (from reviewed CV): ${ctx.background.slice(0, 10).join("; ")}` : "Student background: not provided",
+  ].join("\n");
+  const user = `<question>\n${ctx.question}\n</question>\n<transcript>\n${ctx.transcript.slice(0, 4000)}\n</transcript>\n<verified_facts>\n${facts}\n</verified_facts>`;
+  const raw = await chatJson<RawSuggestions>(SUGGEST_SYSTEM, user, SUGGEST_SCHEMA, { temperature: 0.2, maxTokens: 1000 });
+  return cleanSuggestions(raw, { transcript: ctx.transcript, allowedText: [ctx.question, ctx.transcript, facts].join("\n") });
 }

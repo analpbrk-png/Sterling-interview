@@ -17,7 +17,7 @@ import {
 } from "@/lib/interview/machine";
 import type { SessionConfig } from "@/lib/interview/config";
 import { ProgressQueue, type ProgressItem, type QueueStatus } from "@/lib/interview/progress-queue";
-import { AnswerRecorder, pickAudioFormat } from "@/lib/interview/answer-recorder";
+import { AnswerRecorder, pickAudioFormat, pickVideoFormat } from "@/lib/interview/answer-recorder";
 import { AudioUploadQueue, type AudioUploadApi, type UploadStatus } from "@/lib/interview/audio-uploads";
 import { useMediaStream, useMicLevel } from "@/hooks/use-media";
 import { playCue, useSpeech } from "@/hooks/use-speech";
@@ -39,7 +39,7 @@ export type RunnerQuestion = MachineQuestion & ServerQuestionState;
  */
 export interface RunnerApi {
   progress(item: ProgressItem): Promise<void>;
-  complete(): Promise<{ durationSeconds: number | null; attemptsLeft: number }>;
+  complete(): Promise<{ durationSeconds: number | null; attemptsLeft: number | null }>;
   abandon(): Promise<void>;
 }
 
@@ -58,14 +58,17 @@ export interface RunnerProps {
   api?: RunnerApi;
   /** Present only when the student consented to audio recording of answers. */
   audio?: AudioUploadApi | null;
-  attemptsLeft?: number;
+  /** True only when the student also consented to video recording of answers. */
+  video?: boolean;
+  /** null = unlimited. */
+  attemptsLeft?: number | null;
   onExit: () => void;
   onAgain?: () => void;
 }
 
 const TERMINAL = new Set(["completed", "timed_out"]);
 
-export function InterviewRunner({ brandName, session, questions, identity, api, audio = null, attemptsLeft = 0, onExit, onAgain }: RunnerProps) {
+export function InterviewRunner({ brandName, session, questions, identity, api, audio = null, video = false, attemptsLeft = 0, onExit, onAgain }: RunnerProps) {
   const previewMode = !api;
   const config: MachineConfig = useMemo(
     () => ({ introSteps: session.config.introSteps, allowEarlySubmit: session.config.allowEarlySubmit, transitionMs: 1200 }),
@@ -77,7 +80,7 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
   const alreadyStarted = questions.some((q) => q.state !== "pending");
   const [needsResume, setNeedsResume] = useState(alreadyStarted);
   const needsResumeRef = useRef(alreadyStarted);
-  const [attemptsAfter, setAttemptsAfter] = useState(attemptsLeft);
+  const [attemptsAfter, setAttemptsAfter] = useState<number | null>(attemptsLeft);
 
   const stateRef = useRef<MachineState>(initialState(questions));
   const [state, setState] = useState<MachineState>(stateRef.current);
@@ -94,8 +97,11 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
   // --- Audio answers (consent only) -------------------------------------------
   const recordConsent = !!audio;
   const format = useMemo(() => (recordConsent ? pickAudioFormat() : null), [recordConsent]);
+  const videoFormat = useMemo(() => (recordConsent && video ? pickVideoFormat() : null), [recordConsent, video]);
+  const recordVideo = !!videoFormat;
   const recorder = useRef<AnswerRecorder | null>(null);
   const [recState, setRecState] = useState<"off" | "recording" | "error">("off");
+  const [recHasVideo, setRecHasVideo] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
   const [uploads, setUploads] = useState<UploadStatus[]>([]);
   const uploadQueue = useMemo(() => (audio ? new AudioUploadQueue(session.id, audio, setUploads) : null), [audio, session.id]);
@@ -196,15 +202,16 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
     const partial = q.answerStartedAt != null && Date.now() - q.answerStartedAt > 2000 && needsResumeRef.current;
     try {
       const r = new AnswerRecorder(answeringIndex, partial);
-      r.start(media.stream, format);
+      r.start(media.stream, format, videoFormat ? { format: videoFormat, answerSeconds: q.answerSeconds } : null);
       recorder.current = r;
+      setRecHasVideo(!!videoFormat && media.stream.getVideoTracks().some((t) => t.readyState === "live"));
       setRecState("recording");
       setRecError(null);
     } catch (e) {
       setRecState("error");
       setRecError(e instanceof Error ? e.message : "Recording could not start.");
     }
-  }, [answeringIndex, recordConsent, format, media.stream, questions, stopRecording, uploads]);
+  }, [answeringIndex, recordConsent, format, videoFormat, media.stream, questions, stopRecording, uploads]);
 
   // Keep the screen awake and warn before leaving mid-interview.
   useEffect(() => {
@@ -257,9 +264,10 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
         universityName={session.universityName}
         courseName={session.courseName}
         onDone={() => { releaseDevices(); onExit(); }}
-        onAgain={onAgain && attemptsAfter > 0 ? () => { releaseDevices(); onAgain(); } : undefined}
+        onAgain={onAgain && (attemptsAfter == null || attemptsAfter > 0) ? () => { releaseDevices(); onAgain(); } : undefined}
+        attemptsLeft={attemptsAfter}
         onRetrySave={() => void finalize()}
-        audio={recordConsent ? { uploads, total: questions.length, onRetry: () => uploadQueue?.retryFailed() } : null}
+        audio={recordConsent ? { uploads, total: questions.length, onRetry: () => uploadQueue?.retryFailed(), video: recordVideo } : null}
       />
     );
   }
@@ -311,6 +319,7 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
           media={{ stream: media.stream, status: media.status, error: media.error, level, request: () => void media.request() }}
           speech={speech}
           recording={recordConsent}
+          recordingVideo={recordVideo}
           onBack={() => dispatch({ type: "INTRO_BACK" })}
           onNext={() => (isLast ? begin({ type: "INTRO_NEXT", now: Date.now() }) : dispatch({ type: "INTRO_NEXT", now: Date.now() }))}
         />
@@ -361,7 +370,7 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
       <footer className="sticky bottom-0 border-t border-line bg-surface/85 backdrop-blur px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-5xl flex items-center gap-3 sm:gap-4">
           {showCamera && hasVideo ? (
-            <CameraPreview stream={media.stream} className="w-20 sm:w-28 aspect-video shrink-0 rounded-xl" />
+            <CameraPreview stream={media.stream} className="w-20 sm:w-28 aspect-video shrink-0 rounded-xl" recording={recState === "recording" && recHasVideo} />
           ) : null}
           <div className="flex flex-col gap-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -371,12 +380,14 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
               </div>
               {recState === "recording" && (
                 <span role="status" className="inline-flex items-center gap-1.5 rounded-full bg-danger-soft px-2.5 py-1 text-xs font-medium text-danger">
-                  <span aria-hidden className="h-2 w-2 rounded-full bg-danger animate-pulse" /> Recording answer
+                  <span aria-hidden className="h-2 w-2 rounded-full bg-danger animate-pulse" /> {recHasVideo ? "Recording video" : "Recording answer"}
                 </span>
               )}
               {recordConsent && recState !== "recording" && state.stage === "preparing" && <span className="text-xs text-muted">Recording starts with the answer timer</span>}
               {!recordConsent && <span className="text-xs text-muted">Not recorded</span>}
               {recordConsent && !micOn && state.stage === "answering" && <span role="alert" className="text-xs text-warn">Microphone off: this answer is not recorded</span>}
+              {recordVideo && recState === "recording" && !recHasVideo && <span role="alert" className="text-xs text-warn">Camera off: recording audio only</span>}
+              {video && recordConsent && !videoFormat && state.stage === "preparing" && <span className="text-xs text-warn">This browser cannot record video: audio only</span>}
               {recError && <span role="alert" className="text-xs text-warn">{recError}</span>}
             </div>
             <div className="flex gap-3 text-xs">

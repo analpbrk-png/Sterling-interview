@@ -12,6 +12,12 @@ export function readTokenFromLocation(): string | null {
   return /^[A-Za-z0-9_-]{40,64}$/.test(t) ? t : null;
 }
 
+/** What the student agreed to record: nothing, answer audio, or answer video with audio. */
+export type RecordingMode = "none" | "audio" | "video";
+
+export const recordingModeOf = (i: { audioConsent: boolean | null; videoConsent: boolean }): RecordingMode | null =>
+  i.audioConsent == null ? null : !i.audioConsent ? "none" : i.videoConsent ? "video" : "audio";
+
 export class InviteError extends Error {
   constructor(message: string, public code: string, public retryable: boolean) {
     super(message);
@@ -69,12 +75,17 @@ export interface OpenResult {
     resumeContext: ResumeContext;
     resumeStatus: "none" | "draft" | "confirmed";
     resumeExtractionMode: string | null;
-    attemptsLeft: number;
+    /** null = unlimited practice attempts. */
+    attemptsLeft: number | null;
+    attemptsUsed: number;
     /** null until the student has chosen. */
     audioConsent: boolean | null;
+    /** True only when the student agreed to video (camera) recording as well. */
+    videoConsent: boolean;
   };
   session: ServerSession | null;
   lastSession: { status: string; completed_at: string | null; duration_seconds: number | null; question_count: number } | null;
+  completedAttempts: number;
   serverNow: number;
 }
 
@@ -115,8 +126,8 @@ export function inviteApi(token: string) {
       const res = await call<{ ok: boolean; reason?: string }>({ action: "progress", token, sessionId, position: item.position, state: item.state, method: item.method });
       if (!res.ok) console.warn("[interview] transition not accepted:", res.reason);
     },
-    complete: (sessionId: string) => call<{ ok: boolean; duration_seconds?: number; attemptsLeft: number; reason?: string }>({ action: "complete", token, sessionId }),
-    consent: (granted: boolean) => call<{ ok: boolean; granted: boolean }>({ action: "consent", token, granted }),
+    complete: (sessionId: string) => call<{ ok: boolean; duration_seconds?: number; attemptsLeft: number | null; reason?: string }>({ action: "complete", token, sessionId }),
+    consent: (mode: RecordingMode) => call<{ ok: boolean; granted: boolean; video: boolean }>({ action: "consent", token, granted: mode !== "none", video: mode === "video" }),
     abandon: (sessionId: string) => call<{ ok: boolean }>({ action: "abandon", token, sessionId }),
   };
 }

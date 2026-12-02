@@ -13,14 +13,16 @@ export interface CompletionData {
 }
 
 /** Summary only. No scores or feedback: answers were never captured or analysed. */
-export function Completion({ data, universityName, courseName, onDone, onAgain, onRetrySave, audio }: {
+export function Completion({ data, universityName, courseName, onDone, onAgain, onRetrySave, audio, attemptsLeft }: {
   data: CompletionData;
   universityName: string;
   courseName: string;
   onDone: () => void;
   onAgain?: () => void;
   onRetrySave: () => void;
-  audio?: { uploads: UploadStatus[]; total: number; onRetry: () => void } | null;
+  audio?: { uploads: UploadStatus[]; total: number; onRetry: () => void; video?: boolean } | null;
+  /** null = unlimited. */
+  attemptsLeft?: number | null;
 }) {
   const full = data.questionsCompleted === data.questionCount;
   const stats = [
@@ -58,7 +60,7 @@ export function Completion({ data, universityName, courseName, onDone, onAgain, 
 
             {audio ? <AudioSaveStatus {...audio} /> : null}
             <p className="mt-5 text-xs text-muted">
-              Your camera and microphone have been turned off. {audio ? "Only your spoken answers were recorded (audio only, no video) and are available to your adviser." : "Nothing was recorded."} Your adviser can see that you completed the interview.
+              Your camera and microphone have been turned off. {audio ? (audio.video ? "Your answers were recorded as video with sound and are available to your adviser." : "Only your spoken answers were recorded (audio only, no video) and are available to your adviser.") : "Nothing was recorded."} Your adviser can see that you completed the interview.
             </p>
             {data.saved === "saving" && <p className="mt-3 text-xs text-muted">Saving session summary…</p>}
             {data.saved === "preview" && <div className="mt-4 text-left"><Notice tone="warn">Preview mode: nothing was saved.</Notice></div>}
@@ -75,6 +77,7 @@ export function Completion({ data, universityName, courseName, onDone, onAgain, 
               }}>Done</Button>
               {onAgain && <Button size="lg" variant="secondary" onClick={onAgain}>Practice again</Button>}
             </div>
+            {onAgain && <p className="mt-3 text-xs text-muted">{attemptsLeft == null ? "You can practise again with the same link as many times as you like. Your details are saved." : `${attemptsLeft} more attempt${attemptsLeft === 1 ? "" : "s"} on this link. Your details are saved.`}</p>}
           </div>
         </Card>
       </main>
@@ -82,7 +85,7 @@ export function Completion({ data, universityName, courseName, onDone, onAgain, 
   );
 }
 
-function AudioSaveStatus({ uploads, onRetry }: { uploads: UploadStatus[]; total: number; onRetry: () => void }) {
+function AudioSaveStatus({ uploads, onRetry, video }: { uploads: UploadStatus[]; total: number; onRetry: () => void; video?: boolean }) {
   const saved = uploads.filter((u) => u.state === "saved").length;
   const busy = uploads.filter((u) => u.state === "queued" || u.state === "uploading").length;
   const failed = uploads.filter((u) => u.state === "failed");
@@ -90,7 +93,7 @@ function AudioSaveStatus({ uploads, onRetry }: { uploads: UploadStatus[]; total:
     <div className="mt-4 rounded-2xl border border-line p-4 text-left text-sm" role="status" aria-live="polite">
       <div className="flex items-center gap-2 font-medium">
         <Mic aria-hidden className="size-4 text-accent-fg" />
-        {busy ? <>Saving recorded answers… {saved} of {uploads.length} saved</> : failed.length ? <>{saved} of {uploads.length} recorded answers saved</> : uploads.length ? <>All {saved} recorded answers saved</> : <>No answers were recorded</>}
+        {busy ? <>Saving recorded answers{video ? " (videos can take a minute)" : ""}… {saved} of {uploads.length} saved</> : failed.length ? <>{saved} of {uploads.length} recorded answers saved</> : uploads.length ? <>All {saved} recorded answers saved</> : <>No answers were recorded</>}
       </div>
       {busy > 0 && <ProgressBar className="mt-3" value={uploads.length ? (saved / uploads.length) * 100 : 0} label="Saving recordings" />}
       {failed.length > 0 && (

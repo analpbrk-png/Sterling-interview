@@ -3,9 +3,9 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Product promise: video, snapshots and screen capture are never recorded.
- * Audio of answers may be recorded only with consent, and only by the single
- * audio-only recorder module below.
+ * Product promise: snapshots and screen capture are never taken. Answers may be
+ * recorded only with consent, only by the single recorder module below: audio with
+ * audio consent, camera video only with separate video consent.
  */
 const RECORDER = join("src", "lib", "interview", "answer-recorder.ts");
 const NEVER = [/captureStream/, /getDisplayMedia/, /toDataURL/, /\.toBlob\(/, /drawImage/, /ImageCapture/, /takePhoto/];
@@ -29,15 +29,25 @@ describe("recording boundaries", () => {
     expect(users).toEqual([RECORDER]);
   });
 
-  it("the recorder records microphone tracks only", () => {
+  it("the recorder records microphone tracks unless video was consented", () => {
     const src = code(RECORDER);
     expect(src).toMatch(/new MediaStream\(audioTracks\)/);
-    expect(src).toMatch(/new MediaRecorder\(audioOnly/);
-    expect(src).not.toMatch(/getVideoTracks/);
+    // Camera tracks are read only when the caller passes the video option.
+    expect(src).toMatch(/const cameraTracks = video \? stream\.getVideoTracks\(\)/);
+    expect(src.match(/getVideoTracks/g)).toHaveLength(1);
+    expect(src).toMatch(/withVideo \? new MediaStream\(\[\.\.\.audioTracks, \.\.\.cameraTracks\]\) : audioOnly/);
+  });
+
+  it("the runner asks for video only when the student consented to video", () => {
+    const runner = code(join("src", "components", "interview", "interview-runner.tsx"));
+    expect(runner).toMatch(/recordConsent && video \? pickVideoFormat\(\) : null/);
+    const flow = code(join("src", "components", "invite", "invite-flow.tsx"));
+    expect(flow).toMatch(/video=\{info\.audioConsent === true && info\.videoConsent\}/);
   });
 
   it("recording requires consent on the server", () => {
     const fn = readFileSync("supabase/functions/invite/index.ts", "utf8");
     expect(fn).toMatch(/if \(!s\.audio_consent\) return \{ error: "Recording consent was not given/);
+    expect(fn).toMatch(/if \(hasVideo && !t\.session\.video_consent\) return json\(req, \{ error: "Video recording consent was not given/);
   });
 });

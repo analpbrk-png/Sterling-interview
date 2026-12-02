@@ -1,6 +1,6 @@
 # AI Interview Prep
 
-A practice platform for UK university credibility / CAS Shield-style interviews. **Students never sign in.** An admin creates an interview for a student, gets a unique secret link, and shares it by WhatsApp or email. The student opens the link, uploads a CV (optional), checks their background, practises the passport and name/ID introduction, and sits a timed mock interview: **one question at a time, realistic preparation and answer timers, no recording.** The admin watches progress live.
+A practice platform for UK university credibility / CAS Shield-style interviews. **Students never sign in.** An admin creates an interview for a student, gets a unique secret link, and shares it by WhatsApp or email. The student opens the link, uploads a CV (optional), checks their background, practises the passport and name/ID introduction, and sits a timed mock interview: **one question at a time, realistic preparation and answer timers.** With the student's consent the answers are recorded as video or audio. Students can practise again on the same link as often as allowed, without a new record. The admin watches progress live.
 
 > Independent practice tool. Not an official university interview, admissions decision or identity verification service.
 
@@ -43,7 +43,8 @@ Default 15 questions = 9 from the PDF bank + 4 personalised + 2 course/universit
 
 - Link format: `https://<user>.github.io/<repo>/i/#<token>`. The token is after `#` (the URL fragment), which browsers never send to GitHub Pages, analytics or other sites; pages also use `Referrer-Policy: no-referrer`. The token travels to the backend only inside a POST body.
 - Tokens are 32 random bytes (256 bits). The database stores only the **SHA-256 hash** for validation, plus an encrypted copy in **Supabase Vault** so admins can copy the link again. No database ID or student detail is ever used as a credential.
-- Each link reaches only its own interview. Links can expire (default 14 days), be revoked, be regenerated (the old link stops working immediately), and have an attempt limit (default 1). **Allow retry** adds an attempt and reopens an expired link for 7 days.
+- Each link reaches only its own interview. Links can expire (default 14 days), be revoked, be regenerated (the old link stops working immediately), and have an attempt limit (default **unlimited**; or 1–100). **Allow retry** adds an attempt and reopens an expired link for 7 days; **Unlimited attempts** removes the limit.
+- **Repeat practice:** a student who comes back to the same link sees "Welcome back — attempt N" with their saved background and recording choice and starts a new attempt in one click (each attempt gets a fresh question set). Every attempt is listed on the student record and has its own analysis page.
 
 ### Progress and timing
 
@@ -51,7 +52,8 @@ Default 15 questions = 9 from the PDF bank + 4 personalised + 2 course/universit
 - After a refresh the interview resumes from the server timestamps; time that passed while the page was closed counts. If an automatic answer ran out meanwhile, that question is marked timed out and the next one starts.
 - Statuses: Not Started, In Progress, Completed, Interrupted (ended early or no activity for 20+ minutes), Expired (link expired or revoked before an active interview).
 - The dashboard and student record update automatically via Supabase Realtime (admins only; RLS applies to the feed) and re-check every 30 s for time-based statuses.
-- Results show question completion and activity only. Nothing is recorded, so there are no scores.
+- **Recording (consent only):** before starting, the student chooses *video and audio*, *audio only* or *no recording*, and can change it before any later attempt. Only the answer stage of each question is recorded (never preparation, passport or ID steps). Video uses WebM (Chrome/Android) or MP4 (Safari/iPhone) with a bitrate chosen so the longest answer stays under the 50 MB upload limit. The `invite` function refuses a video upload unless the session has video consent.
+- **Answer suggestions:** on the analysis page the free local model adds, per answer, grammar and wording corrections (each must quote words actually in the transcript) and a suggested model answer built from the student's own points and verified facts; invented names or numbers are replaced with `[your detail]` placeholders.
 
 ### Security summary
 

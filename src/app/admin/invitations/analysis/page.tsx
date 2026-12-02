@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowLeft, AudioLines, BarChart3, CheckCircle2, ChevronDown, Clock3, FileText, Gauge, ListChecks,
-  Mic, MicOff, Pencil, Printer, Sparkles, Timer, Trash2, Wand2,
+  Copy, Film, Mic, MicOff, Pencil, Printer, Sparkles, SpellCheck, Timer, Trash2, Wand2,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { createClient } from "@/lib/supabase/client";
@@ -13,9 +13,11 @@ import { useLiveChanges } from "@/lib/admin/progress";
 import { deleteSessionAudio } from "@/lib/admin/ops";
 import { formatDate, formatDuration } from "@/lib/format";
 import { AudioPlayer, peaksFrom, type LoadedAudio } from "@/components/admin/analysis/audio-player";
+import { VideoPlayer } from "@/components/admin/analysis/video-player";
+import type { GrammarCorrection } from "@/lib/analysis/suggestions";
 import { BarChart, CategoryChart } from "@/components/admin/analysis/charts";
 import { DEFAULT_WHISPER, decodeTo16kMono, transcribe, useWhisperStatus, WHISPER_MODELS, wordCount, type WhisperModelId } from "@/lib/local-ai/whisper";
-import { analyseAnswerLocally } from "@/lib/local-ai/analyse";
+import { analyseAnswerLocally, suggestImprovementsLocally } from "@/lib/local-ai/analyse";
 import { useAiMode, AiProgress } from "@/components/admin/local-ai";
 import { classifyFrames, framesFromPcm } from "@/lib/interview/vad";
 import { bandFor, DIMENSIONS, RUBRIC_VERSION, wordsPerMinute, type Dimension } from "@/lib/analysis/rubric";
@@ -29,13 +31,14 @@ const AUDIO_BUCKET = "interview-audio";
 interface Rec {
   id: string; session_question_id: string; storage_path: string; mime_type: string; answer_window_ms: number;
   recorded_duration_ms: number | null; speech_duration_ms: number | null; silence_duration_ms: number | null; speech_is_estimate: boolean;
-  is_partial: boolean; upload_status: string; file_size: number | null; created_at: string; vad: Record<string, unknown>;
+  is_partial: boolean; upload_status: string; file_size: number | null; created_at: string; vad: Record<string, unknown>; has_video: boolean;
 }
 interface Tr { id: string; recording_id: string; transcript_text: string; machine_text: string | null; transcription_status: string; word_count: number | null; model_used: string | null; error: string | null; reviewed_at: string | null }
 interface An {
   id: string; recording_id: string; relevance_score: number | null; content_score: number | null; clarity_score: number | null; completeness_score: number | null;
   delivery_score: number | null; overall_practice_score: number | null; reasons: Record<string, string>; strengths: string[]; weaknesses: string[];
   suggestions: string[]; answer_outline: string[]; analysis_status: string; model_used: string | null; rubric_version: string; created_at: string; transcript_snapshot: string | null;
+  grammar_corrections: GrammarCorrection[] | null; improved_answer: string | null;
 }
 interface Q { id: string; position: number; question_text: string; question_id: string | null; answer_seconds: number; state: string; completion_method: string | null; answer_started_at: string | null; completed_at: string | null }
 
@@ -118,6 +121,13 @@ export default function InterviewAnalysis() {
     }
   }, [download]);
 
+  // Videos stream from a short-lived signed URL; they are downloaded only when transcribed.
+  const videoUrlFor = useCallback((rec: Rec) => async () => {
+    const { data: signed, error: e } = await createClient().storage.from(AUDIO_BUCKET).createSignedUrl(rec.storage_path, 3600);
+    if (e || !signed) throw new Error("Could not get a secure link to this video.");
+    return signed.signedUrl;
+  }, []);
+
   const transcribeOne = useCallback(async (rec: Rec) => {
     const s = createClient();
     try {
@@ -154,15 +164,19 @@ export default function InterviewAnalysis() {
       data.inv.previous_qualification, rc.degree_subject, ...(rc.qualifications ?? []).map((x) => x.title), ...(rc.experience ?? []).map((x) => x.role), rc.career_objective ? `Goal: ${rc.career_objective}` : null,
     ].filter((x): x is string => !!x && typeof x === "string");
     const words = wordCount(tr.transcript_text);
+    const ctx = { question: q.question_text, transcript: tr.transcript_text, university: uni?.name ?? "", course: course?.name ?? "", verifiedModules: course?.is_verified ? course.modules ?? [] : [], background };
     const a = await analyseAnswerLocally(
-      { question: q.question_text, transcript: tr.transcript_text, university: uni?.name ?? "", course: course?.name ?? "", verifiedModules: course?.is_verified ? course.modules ?? [] : [], background },
+      ctx,
       { answerWindowMs: rec.answer_window_ms, recordedMs: rec.recorded_duration_ms, speechMs: rec.speech_duration_ms, speechIsEstimate: rec.speech_is_estimate, wordCount: words },
     );
+    // Suggestions are a second, independent model call: if it fails, the scores are still saved.
+    const sug = await suggestImprovementsLocally(ctx).catch(() => null);
     const { error: e } = await createClient().from("interview_answer_analysis").upsert({
       recording_id: rec.id, session_question_id: q.id, question_id: q.question_id, rubric_version: RUBRIC_VERSION,
       relevance_score: a.scores.relevance, content_score: a.scores.content, clarity_score: a.scores.clarity, completeness_score: a.scores.completeness,
       delivery_score: a.scores.delivery, overall_practice_score: a.overall, reasons: a.reasons, strengths: a.strengths, weaknesses: a.weaknesses,
       suggestions: a.suggestions, answer_outline: a.outline, transcript_snapshot: tr.transcript_text, model_used: a.model, analysis_status: a.status, created_at: new Date().toISOString(),
+      grammar_corrections: sug?.grammar ?? [], improved_answer: sug?.improvedAnswer ?? null,
     }, { onConflict: "recording_id" });
     if (e) throw new Error(e.message);
   }, [data, view]);
@@ -246,7 +260,7 @@ export default function InterviewAnalysis() {
       <div className="grid gap-3 grid-cols-2 md:grid-cols-4 mb-6 animate-rise">
         <StatCard label="Questions" value={`${answered.length}/${questions.length}`} icon={ListChecks} tone="accent" hint="Answered / total" />
         <StatCard label="Interview duration" value={session.duration_seconds != null ? formatDuration(session.duration_seconds) : "—"} icon={Clock3} tone="neutral" hint={session.completed_at ? formatDate(session.completed_at) : session.status} />
-        <StatCard label="Recorded audio" value={noAudio ? "—" : formatDuration(Math.round(totalRecorded / 1000))} icon={AudioLines} tone="gold" hint={`${uploaded.length} of ${questions.length} answers recorded`} />
+        <StatCard label={uploaded.some((r) => r.has_video) ? "Recorded video" : "Recorded audio"} value={noAudio ? "—" : formatDuration(Math.round(totalRecorded / 1000))} icon={uploaded.some((r) => r.has_video) ? Film : AudioLines} tone="gold" hint={`${uploaded.length} of ${questions.length} answers recorded`} />
         <StatCard label="Actual speaking" value={measured.length ? formatDuration(Math.round(totalSpeech / 1000)) : "—"} icon={Mic} tone="ok" hint={measured.length ? `${Math.round((totalSpeech / Math.max(1, totalRecorded)) * 100)}% of recorded time${anyEstimate ? " · estimate" : ""}` : "Needs recordings"} />
         <StatCard label="Avg speaking / answer" value={measured.length ? sec(totalSpeech / measured.length) : "—"} icon={Timer} tone="neutral" hint={measured.length ? `Silence ${formatDuration(Math.round(totalSilence / 1000))} total` : "—"} />
         <StatCard label="Avg speaking rate" value={wpms.length ? `${avg(wpms)} wpm` : "—"} icon={Gauge} tone="neutral" hint={wpms.length ? `${totalWords} words · ${wpms.length} answers` : "Needs transcripts"} />
@@ -313,7 +327,7 @@ export default function InterviewAnalysis() {
                   <p className="font-medium text-ink">{r.q.question_text}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                     <Badge tone={ANSWERED.has(r.q.state) ? "ok" : "neutral"}>{ANSWERED.has(r.q.state) ? (r.q.state === "timed_out" ? "Answered (time up)" : "Answered") : r.q.state.replace("_", " ")}</Badge>
-                    {r.ok ? <Badge tone="gold"><Mic className="size-3" /> Recorded {sec(r.ok.recorded_duration_ms)}</Badge> : r.rec ? <Badge tone="warn"><AlertTriangle className="size-3" /> Upload {r.rec.upload_status}</Badge> : <Badge><MicOff className="size-3" /> No recording</Badge>}
+                    {r.ok ? <Badge tone="gold">{r.ok.has_video ? <Film className="size-3" /> : <Mic className="size-3" />} {r.ok.has_video ? "Video" : "Recorded"} {sec(r.ok.recorded_duration_ms)}</Badge> : r.rec ? <Badge tone="warn"><AlertTriangle className="size-3" /> Upload {r.rec.upload_status}</Badge> : <Badge><MicOff className="size-3" /> No recording</Badge>}
                     {r.ok?.speech_duration_ms != null && <Badge>Speech {sec(r.ok.speech_duration_ms)}{r.ok.speech_is_estimate ? " (est.)" : ""}</Badge>}
                     {r.an?.overall_practice_score != null && <Badge tone="accent">Practice score {r.an.overall_practice_score}</Badge>}
                     {r.tr?.transcription_status === "completed" && <Badge tone="info">Transcribed</Badge>}
@@ -326,7 +340,9 @@ export default function InterviewAnalysis() {
                   <p className="text-sm text-muted">{r.rec ? "The recording for this answer did not finish uploading." : "Audio recording was not available for this question."} No speaking time or AI analysis is shown without a recording.</p>
                 ) : (
                   <>
-                    <AudioPlayer label={`answer to question ${r.q.position + 1}`} load={loaderFor(r.ok)} />
+                    {r.ok.has_video
+                      ? <VideoPlayer label={`answer to question ${r.q.position + 1}`} getUrl={videoUrlFor(r.ok)} />
+                      : <AudioPlayer label={`answer to question ${r.q.position + 1}`} load={loaderFor(r.ok)} />}
                     <KeyValue items={[
                       ["Allowed answer time", sec(r.ok.answer_window_ms)],
                       ["Recorded audio", `${sec(r.ok.recorded_duration_ms)}${r.ok.is_partial ? " (partial: resumed after a refresh)" : ""}`],
@@ -358,7 +374,7 @@ export default function InterviewAnalysis() {
       />
 
       {!noAudio && (
-        <Section className="mt-6" icon={Trash2} title="Delete recordings" description="Permanently deletes this attempt's audio files, transcripts and analysis. Completion data stays.">
+        <Section className="mt-6" icon={Trash2} title="Delete recordings" description="Permanently deletes this attempt's recordings (audio and video), transcripts and analysis. Completion data stays.">
           <Button variant="danger" disabled={busy} onClick={() => window.confirm(`Permanently delete ${uploaded.length} recording(s) and their transcripts and analysis? This cannot be undone.`) && void run(async () => { const n = await deleteSessionAudio([session.id]); pcmCache.current.clear(); await reload(); return `${n} recording(s) deleted.`; })}><Trash2 /> Delete recordings for this attempt</Button>
         </Section>
       )}
@@ -429,9 +445,50 @@ function AnalysisBlock({ an, stale, canRun, busy, error, onRun }: { an: An | und
             <FeedbackList title="How to improve" items={an.suggestions} tone="accent" />
             <FeedbackList title="Suggested answer structure" items={an.answer_outline} tone="neutral" ordered />
           </div>
+          <SuggestionsBlock grammar={an.grammar_corrections ?? []} improved={an.improved_answer} />
           <p className="text-[11px] text-muted">{an.model_used} · rubric {an.rubric_version} · {formatDate(an.created_at)}</p>
         </>
       )}
+    </div>
+  );
+}
+
+function SuggestionsBlock({ grammar, improved }: { grammar: GrammarCorrection[]; improved: string | null }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <div className="rounded-xl border border-line p-3">
+        <p className="text-sm font-medium mb-2 flex items-center gap-2"><SpellCheck className="size-4 text-accent-fg" />Grammar and wording</p>
+        {grammar.length ? (
+          <ul className="grid gap-2.5 text-sm">
+            {grammar.map((g, i) => (
+              <li key={i} className="grid gap-0.5">
+                <span className="text-muted line-through decoration-danger/60">{g.original}</span>
+                <span className="text-ink font-medium">{g.corrected}</span>
+                {g.why && <span className="text-xs text-muted">{g.why}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-xs text-muted">No corrections suggested.</p>}
+        <p className="mt-2 text-[11px] text-muted">From the machine transcript: check against the recording, as some errors may be transcription mistakes.</p>
+      </div>
+      <div className="rounded-xl border border-accent/25 bg-accent-soft/50 p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <p className="text-sm font-medium flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />Suggested model answer</p>
+          {improved && (
+            <button type="button" className="ml-auto inline-flex items-center gap-1 text-xs text-muted hover:text-ink"
+              onClick={() => void navigator.clipboard?.writeText(improved).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
+              <Copy className="size-3.5" /> {copied ? "Copied" : "Copy"}
+            </button>
+          )}
+        </div>
+        {improved ? (
+          <>
+            <p className="text-[15px] leading-relaxed text-ink whitespace-pre-wrap">{improved}</p>
+            <p className="mt-2 text-[11px] text-muted">Built from the student&apos;s own answer and verified facts. Fill in the [brackets] with real details; never memorise a script word for word.</p>
+          </>
+        ) : <p className="text-xs text-muted">No model answer yet. Analyse again to generate one.</p>}
+      </div>
     </div>
   );
 }
@@ -466,6 +523,7 @@ function OverallReport(p: {
   const analysed = p.rows.filter((r) => r.an?.analysis_status === "completed");
   const strengths = [...new Set(analysed.flatMap((r) => r.an!.strengths))].slice(0, 5);
   const improvements = [...new Set(analysed.flatMap((r) => r.an!.weaknesses))].slice(0, 5);
+  const language = analysed.flatMap((r) => (r.an!.grammar_corrections ?? []).map((g) => `“${g.original}” → “${g.corrected}”`)).slice(0, 6);
   const assessedCats = p.catRows.map((c, i) => ({ ...c, key: DIMENSIONS[i].key })).filter((c) => c.value != null);
   const weakest = assessedCats.sort((a, b) => a.value! - b.value!)[0];
   const lowestQ = analysed.filter((r) => r.an!.overall_practice_score != null).sort((a, b) => a.an!.overall_practice_score! - b.an!.overall_practice_score!)[0];
@@ -498,6 +556,7 @@ function OverallReport(p: {
             <div className="grid gap-3 md:grid-cols-2">
               <FeedbackList title="Overall strengths" items={strengths} tone="ok" />
               <FeedbackList title="Improvement areas" items={improvements} tone="warn" />
+              {language.length > 0 && <div className="md:col-span-2"><FeedbackList title="Grammar and wording to practise" items={language} tone="accent" /></div>}
             </div>
             <div className="rounded-2xl bg-accent-soft border border-accent/20 p-4">
               <p className="text-sm font-semibold flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />Practice recommendation</p>

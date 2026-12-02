@@ -195,10 +195,15 @@ export default function NewInvitation() {
             </div>
           </Section>
 
-          <Section title="Invitation link" description="Expiry and attempts. You can revoke, regenerate or allow a retry later." icon={Link2}>
+          <Section title="Invitation link" description="Expiry and attempts. One link per student: they can practise again on the same link without a new record." icon={Link2}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Link expires after (days)"><Input name="expires_in_days" type="number" min={1} max={365} defaultValue={14} /></Field>
-              <Field label="Attempts allowed"><Input name="max_attempts" type="number" min={1} max={20} defaultValue={1} /></Field>
+              <Field label="Attempts allowed" hint="Unlimited lets the student repeat the mock interview as often as they like.">
+                <Select name="max_attempts" defaultValue="">
+                  <option value="">Unlimited practice</option>
+                  {[1, 2, 3, 5, 10, 20].map((n) => <option key={n} value={n}>{n} attempt{n === 1 ? "" : "s"}</option>)}
+                </Select>
+              </Field>
             </div>
           </Section>
           <div className="xl:hidden"><Button size="lg" type="submit" className="w-full sm:w-auto" disabled={busy || !unis.length}>{busy ? <><Spinner /> Creating…</> : <><Link2 /> Create interview link</>}</Button></div>

@@ -11,7 +11,8 @@ export interface ProgressRow {
   created_at: string;
   expires_at: string;
   revoked_at: string | null;
-  max_attempts: number;
+  /** null = unlimited practice attempts. */
+  max_attempts: number | null;
   attempts_used: number;
   last_opened_at: string | null;
   resume_context_status: string;

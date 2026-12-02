@@ -332,7 +332,7 @@ export async function createInvitation(form: FormData, resume: File | null): Pro
     allow_early_submit: form.has("allow_early_submit_set") ? fbool(form, "allow_early_submit") : null,
     previous_qualification: fopt(form, "previous_qualification"),
     expires_in_days: fopt(form, "expires_in_days") ?? "14",
-    max_attempts: fopt(form, "max_attempts") ?? "1",
+    max_attempts: fopt(form, "max_attempts") ?? "", // empty = unlimited
   };
   if (!p.student_name) fail("Enter the student's name.");
   if (!p.student_ref) fail("Enter the student ID.");
@@ -391,14 +391,25 @@ export async function regenerateInvitation(id: string): Promise<string> {
   return invitationLink(data as string);
 }
 
-/** Gives the student one more attempt (and reactivates an expired link for 7 days). */
+/** Gives the student one more attempt (and reactivates an expired link for 7 days). Unlimited links only get the expiry extended. */
 export async function allowRetry(id: string) {
   const { data: inv } = await db().from("interview_invitations").select("max_attempts, attempts_used, expires_at").eq("id", id).single();
   if (!inv) fail("Invitation not found.");
-  const patch: Record<string, unknown> = { max_attempts: Math.min(20, Math.max(inv!.max_attempts, inv!.attempts_used + 1)) };
+  const patch: Record<string, unknown> = inv!.max_attempts == null ? {} : { max_attempts: Math.min(100, Math.max(inv!.max_attempts, inv!.attempts_used + 1)) };
   if (new Date(inv!.expires_at).getTime() < Date.now() + 86_400_000) patch.expires_at = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  if (!Object.keys(patch).length) return;
   const { error } = await db().from("interview_invitations").update(patch).eq("id", id);
   if (error) fail("Could not allow a retry.");
+}
+
+/** Removes the attempt limit so the student can practise as often as they like on the same link. */
+export async function allowUnlimited(id: string) {
+  const { data: inv } = await db().from("interview_invitations").select("expires_at").eq("id", id).single();
+  if (!inv) fail("Invitation not found.");
+  const patch: Record<string, unknown> = { max_attempts: null };
+  if (new Date(inv!.expires_at).getTime() < Date.now() + 86_400_000) patch.expires_at = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  const { error } = await db().from("interview_invitations").update(patch).eq("id", id);
+  if (error) fail("Could not change the attempt limit.");
 }
 
 export async function deleteInvitation(id: string) {

@@ -1,5 +1,7 @@
 "use client";
 import { InterviewRunner } from "@/components/interview/interview-runner";
+import type { AudioUploadApi } from "@/lib/interview/audio-uploads";
+import { useMemo } from "react";
 import { brand } from "@/config/brand";
 
 /**
@@ -9,8 +11,9 @@ import { brand } from "@/config/brand";
 import { useParam } from "@/lib/use-load";
 
 export default function DevPreview() {
-  const sp = { prep: useParam("prep") ?? undefined, answer: useParam("answer") ?? undefined, mode: useParam("mode") ?? undefined };
+  const sp = { prep: useParam("prep") ?? undefined, answer: useParam("answer") ?? undefined, mode: useParam("mode") ?? undefined, rec: useParam("rec") ?? undefined };
   const ready = useParam("x") !== undefined;
+  const uploads = useMemo(() => (sp.rec === "audio" || sp.rec === "video" ? memoryUploads() : null), [sp.rec]);
   if (process.env.NODE_ENV === "production") return <p className="p-6 text-sm text-muted">Not available.</p>;
   if (!ready) return null;
   const prep = Number(sp.prep ?? 5);
@@ -41,8 +44,23 @@ export default function DevPreview() {
         },
       }}
       questions={texts.map((text, i) => ({ position: i, text, prepSeconds: prep, answerSeconds: answer, submissionMode: i === 1 ? "manual" : mode, state: "pending", presentedAt: null, answerStartedAt: null }))}
+      // ?rec=audio or ?rec=video records into memory only (nothing leaves the browser); see window.__previewRecordings.
+      audio={uploads}
+      video={sp.rec === "video"}
       onExit={() => window.location.reload()}
       identity={{ fullName: "Sample Student", studentId: "S0000000" }}
     />
   );
+}
+
+/** Development only: keeps "uploaded" answers in memory so recording can be checked without a database. */
+function memoryUploads(): AudioUploadApi {
+  const store = ((window as unknown as { __previewRecordings?: Array<{ position: number; type: string; size: number; url: string }> }).__previewRecordings ??= []);
+  return {
+    begin: async (meta) => ({ recordingId: `rec-${meta.position}`, path: `preview/${meta.position}`, uploadToken: "preview", bucket: "preview" }),
+    put: async (_bucket, path, _token, blob, contentType) => {
+      store.push({ position: Number(path.split("/")[1]), type: contentType, size: blob.size, url: URL.createObjectURL(blob) });
+    },
+    finish: async () => undefined,
+  };
 }

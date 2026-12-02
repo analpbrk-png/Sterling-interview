@@ -22,8 +22,13 @@ async function sha256Hex(s: string) {
 
 type Inv = InvitationRow & {
   student_name: string; student_ref: string; expires_at: string; revoked_at: string | null;
-  max_attempts: number; attempts_used: number; resume_extraction_mode: string | null;
+  /** null = unlimited practice attempts. */
+  max_attempts: number | null; attempts_used: number; resume_extraction_mode: string | null;
+  audio_consent: boolean | null; video_consent: boolean | null;
 };
+
+/** Attempts left, or null when unlimited. */
+const attemptsLeft = (inv: Inv) => (inv.max_attempts == null ? null : Math.max(0, inv.max_attempts - inv.attempts_used));
 
 /** Validates the token. Generic errors avoid revealing whether a token ever existed. */
 async function resolve(db: SupabaseClient, token: unknown): Promise<{ inv: Inv } | { error: string; code: string; status: number }> {
@@ -50,17 +55,22 @@ async function sessionPayload(db: SupabaseClient, sessionId: string) {
 }
 
 const AUDIO_BUCKET = "interview-audio";
-const AUDIO_TYPES: Record<string, string> = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/aac": "aac", "audio/mpeg": "mp3", "audio/wav": "wav" };
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const AUDIO_TYPES: Record<string, string> = {
+  "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/aac": "aac", "audio/mpeg": "mp3", "audio/wav": "wav",
+  "video/webm": "webm", "video/mp4": "mp4",
+};
+const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 
 /** Checks the file's leading bytes match an audio container we accept. */
 function audioSignatureOk(mime: string, b: Uint8Array) {
   const ascii = (o: number, n: number) => String.fromCharCode(...b.slice(o, o + n));
   if (b.length < 12) return false;
   switch (mime) {
-    case "audio/webm": return b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3;
+    case "audio/webm":
+    case "video/webm": return b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3;
     case "audio/ogg": return ascii(0, 4) === "OggS";
-    case "audio/mp4": return ascii(4, 4) === "ftyp";
+    case "audio/mp4":
+    case "video/mp4": return ascii(4, 4) === "ftyp";
     case "audio/wav": return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE";
     case "audio/mpeg": return ascii(0, 3) === "ID3" || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0);
     case "audio/aac": return b[0] === 0xff && (b[1] & 0xf6) === 0xf0;
@@ -73,7 +83,7 @@ const int = (v: unknown, max: number) => (Number.isFinite(v) && (v as number) >=
 /** The session question this token may upload audio for, or an error message. */
 async function audioTarget(db: SupabaseClient, inv: Inv, sessionId: string | null, position: unknown) {
   if (!sessionId || !Number.isInteger(position)) return { error: "Bad request" };
-  const { data: s } = await db.from("interview_sessions").select("id, audio_consent").eq("id", sessionId).eq("invitation_id", inv.id).maybeSingle();
+  const { data: s } = await db.from("interview_sessions").select("id, audio_consent, video_consent").eq("id", sessionId).eq("invitation_id", inv.id).maybeSingle();
   if (!s) return { error: "Session not found" };
   if (!s.audio_consent) return { error: "Recording consent was not given for this interview." };
   const { data: q } = await db.from("interview_session_questions")
@@ -92,8 +102,10 @@ function invitationSummary(inv: Inv) {
     resumeContext: sanitiseResumeContext(inv.resume_context),
     resumeStatus: inv.resume_context_status,
     resumeExtractionMode: inv.resume_extraction_mode,
-    attemptsLeft: Math.max(0, inv.max_attempts - inv.attempts_used),
-    audioConsent: (inv as Inv & { audio_consent: boolean | null }).audio_consent ?? null,
+    attemptsLeft: attemptsLeft(inv),
+    attemptsUsed: inv.attempts_used,
+    audioConsent: inv.audio_consent ?? null,
+    videoConsent: inv.video_consent === true,
   };
 }
 
@@ -173,10 +185,13 @@ Deno.serve(async (req) => {
         const { data: course } = await db.from("courses").select("name").eq("id", inv.course_id).single();
         const { data: last } = await db.from("interview_sessions").select("status, completed_at, duration_seconds, question_count")
           .eq("invitation_id", inv.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        const { count: completedAttempts } = await db.from("interview_sessions").select("id", { count: "exact", head: true })
+          .eq("invitation_id", inv.id).eq("status", "completed");
         return json(req, {
           invitation: { ...invitationSummary(inv), universityName: university?.name, courseName: course?.name },
           session: active ? await sessionPayload(db, active) : null,
           lastSession: last ?? null,
+          completedAttempts: completedAttempts ?? 0,
           serverNow: Date.now(),
         });
       }
@@ -190,10 +205,12 @@ Deno.serve(async (req) => {
         const existing = await activeSession(db, inv.id);
         if (existing) return json(req, { session: await sessionPayload(db, existing), serverNow: Date.now() });
         // Consume one attempt atomically (guards against double clicks and parallel tabs).
-        const { data: claimed } = await db.from("interview_invitations")
+        // Unlimited invitations (max_attempts null) still count attempts.
+        let claim = db.from("interview_invitations")
           .update({ attempts_used: inv.attempts_used + 1 })
-          .eq("id", inv.id).eq("attempts_used", inv.attempts_used).lt("attempts_used", inv.max_attempts)
-          .select("id").maybeSingle();
+          .eq("id", inv.id).eq("attempts_used", inv.attempts_used);
+        if (inv.max_attempts != null) claim = claim.lt("attempts_used", inv.max_attempts);
+        const { data: claimed } = await claim.select("id").maybeSingle();
         if (!claimed) {
           const again = await activeSession(db, inv.id);
           if (again) return json(req, { session: await sessionPayload(db, again), serverNow: Date.now() });
@@ -201,7 +218,7 @@ Deno.serve(async (req) => {
         }
         try {
           const id = await buildSessionForInvitation(db, inv);
-          await db.from("interview_sessions").update({ audio_consent: (inv as Inv & { audio_consent: boolean | null }).audio_consent === true }).eq("id", id);
+          await db.from("interview_sessions").update({ audio_consent: inv.audio_consent === true, video_consent: inv.audio_consent === true && inv.video_consent === true }).eq("id", id);
           return json(req, { session: await sessionPayload(db, id), serverNow: Date.now() });
         } catch (err) {
           // Give the attempt back if nothing was created.
@@ -212,11 +229,13 @@ Deno.serve(async (req) => {
       }
       case "consent": {
         if (typeof body.granted !== "boolean") return json(req, { error: "Bad request" }, 400);
-        await db.from("interview_invitations").update({ audio_consent: body.granted, audio_consent_at: new Date().toISOString() }).eq("id", inv.id);
+        // Video is recorded only with explicit video consent, and never without audio consent.
+        const video = body.granted && body.video === true;
+        await db.from("interview_invitations").update({ audio_consent: body.granted, video_consent: video, audio_consent_at: new Date().toISOString() }).eq("id", inv.id);
         // Applies to an interview that has not started answering yet (e.g. resumed before question 1).
         const active = await activeSession(db, inv.id);
-        if (active) await db.from("interview_sessions").update({ audio_consent: body.granted }).eq("id", active);
-        return json(req, { ok: true, granted: body.granted });
+        if (active) await db.from("interview_sessions").update({ audio_consent: body.granted, video_consent: video }).eq("id", active);
+        return json(req, { ok: true, granted: body.granted, video });
       }
       case "audio_begin": {
         const t = await audioTarget(db, inv, sessionId, body.position);
@@ -224,6 +243,8 @@ Deno.serve(async (req) => {
         const mime = String(body.mime ?? "").split(";")[0].trim().toLowerCase();
         const ext = AUDIO_TYPES[mime];
         if (!ext) return json(req, { error: "Unsupported audio format." }, 400);
+        const hasVideo = mime.startsWith("video/");
+        if (hasVideo && !t.session.video_consent) return json(req, { error: "Video recording consent was not given for this interview." }, 403);
         const meta = {
           answer_window_ms: t.question.answer_seconds * 1000,
           recorded_duration_ms: int(body.recordedMs, 3_600_000),
@@ -232,6 +253,7 @@ Deno.serve(async (req) => {
           speech_is_estimate: body.speechIsEstimate !== false,
           vad: typeof body.vad === "object" && body.vad ? JSON.parse(JSON.stringify(body.vad).slice(0, 2000)) : {},
           is_partial: body.partial === true,
+          has_video: hasVideo,
         };
         const { data: existing } = await db.from("interview_answer_recordings").select("id, storage_path, upload_status, mime_type").eq("session_question_id", t.question.id).maybeSingle();
         if (existing?.upload_status === "uploaded") return json(req, { recordingId: existing.id, alreadyUploaded: true });
@@ -284,7 +306,7 @@ Deno.serve(async (req) => {
         if (!sessionId) return json(req, { error: "Bad request" }, 400);
         const { data, error } = await db.rpc("invite_complete_session", { p_invitation: inv.id, p_session: sessionId });
         if (error) throw error;
-        return json(req, { ...data, attemptsLeft: Math.max(0, inv.max_attempts - inv.attempts_used) });
+        return json(req, { ...data, attemptsLeft: attemptsLeft(inv) });
       }
       case "abandon": {
         if (!sessionId) return json(req, { error: "Bad request" }, 400);

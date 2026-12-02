@@ -65,6 +65,8 @@ export class AudioUploadQueue {
 
   /** Re-queues answers left on this device by an earlier page load of the same session. */
   async restore() {
+    // Restarted after dispose() (e.g. React re-mounting the effect): resume work.
+    this.stopped = false;
     const all = (await tx<Stored[]>("readonly", (s) => s.getAll() as IDBRequest<Stored[]>)) ?? [];
     for (const it of all.filter((x) => x.sessionId === this.sessionId)) {
       if (!this.items.some((x) => x.key === it.key)) { this.items.push(it); this.set(it.answer.position, "queued"); }

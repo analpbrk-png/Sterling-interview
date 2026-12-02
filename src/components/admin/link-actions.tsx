@@ -1,18 +1,19 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Ban, BarChart3, Copy, Eye, ListOrdered, MoreHorizontal, RefreshCw, RotateCcw } from "lucide-react";
+import { Ban, BarChart3, Copy, Eye, Infinity as InfinityIcon, ListOrdered, MoreHorizontal, RefreshCw, RotateCcw } from "lucide-react";
 import { Button, cx } from "@/components/ui";
-import { allowRetry, copyToClipboard, getInvitationLink, regenerateInvitation, revokeInvitation } from "@/lib/admin/ops";
+import { allowRetry, allowUnlimited, copyToClipboard, getInvitationLink, regenerateInvitation, revokeInvitation } from "@/lib/admin/ops";
 import type { ProgressRow } from "@/lib/admin/progress";
 
 type Run = (fn: () => Promise<string | void>) => Promise<void>;
 
 function rules(row: ProgressRow) {
   const revoked = !!row.revoked_at;
-  const noAttempts = row.attempts_used >= row.max_attempts && !(row.session_status === "ready" || row.session_status === "in_progress");
+  const unlimited = row.max_attempts == null;
+  const noAttempts = !unlimited && row.attempts_used >= row.max_attempts! && !(row.session_status === "ready" || row.session_status === "in_progress");
   const retryDisabled = !noAttempts && new Date(row.expires_at).getTime() > Date.now();
-  return { revoked, retryDisabled };
+  return { revoked, retryDisabled, unlimited };
 }
 
 function actions(row: ProgressRow, run: Run) {
@@ -21,12 +22,13 @@ function actions(row: ProgressRow, run: Run) {
     revoke: () => window.confirm(`Revoke ${row.student_name}'s link? It will stop working immediately.`) && void run(async () => { await revokeInvitation(row.id); return "Link revoked."; }),
     regenerate: () => window.confirm("Create a new link? The old link stops working.") && void run(async () => { const url = await regenerateInvitation(row.id); await copyToClipboard(url); return "New link created and copied. The old link no longer works."; }),
     retry: () => void run(async () => { await allowRetry(row.id); return `${row.student_name} can take the interview again.`; }),
+    unlimited: () => void run(async () => { await allowUnlimited(row.id); return `${row.student_name} can now practise as often as they like on the same link.`; }),
   };
 }
 
 /** Copy / revoke / regenerate / retry as buttons (student record page). */
 export function LinkActions({ row, run, busy, compact = false }: { row: ProgressRow; run: Run; busy: boolean; compact?: boolean }) {
-  const { revoked, retryDisabled } = rules(row);
+  const { revoked, retryDisabled, unlimited } = rules(row);
   const a = actions(row, run);
   const size = compact ? "sm" : "md";
   return (
@@ -35,6 +37,7 @@ export function LinkActions({ row, run, busy, compact = false }: { row: Progress
       <Button size={size} variant="ghost" disabled={busy || revoked} onClick={a.revoke}><Ban /> Revoke</Button>
       <Button size={size} variant="ghost" disabled={busy} onClick={a.regenerate}><RefreshCw /> Regenerate</Button>
       <Button size={size} variant="ghost" disabled={busy || retryDisabled} title="Give one more attempt (and reopen an expired link for 7 days)" onClick={a.retry}><RotateCcw /> Allow retry</Button>
+      {!unlimited && <Button size={size} variant="ghost" disabled={busy} title="Let the student repeat the interview on the same link as often as they like" onClick={a.unlimited}><InfinityIcon /> Unlimited attempts</Button>}
     </>
   );
 }
@@ -44,7 +47,7 @@ export function RowActions({ row, run, busy, compact = false }: { row: ProgressR
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const { revoked, retryDisabled } = rules(row);
+  const { revoked, retryDisabled, unlimited } = rules(row);
   const a = actions(row, run);
   useEffect(() => {
     if (!open) return;
@@ -72,6 +75,7 @@ export function RowActions({ row, run, busy, compact = false }: { row: ProgressR
           <div className="my-1 h-px bg-line" />
           <button role="menuitem" type="button" className={item} disabled={busy} onClick={pick(a.regenerate)}><RefreshCw /> Regenerate link</button>
           <button role="menuitem" type="button" className={item} disabled={busy || retryDisabled} onClick={pick(a.retry)}><RotateCcw /> Allow retry</button>
+          {!unlimited && <button role="menuitem" type="button" className={item} disabled={busy} onClick={pick(a.unlimited)}><InfinityIcon /> Unlimited attempts</button>}
           <button role="menuitem" type="button" className={cx(item, "text-danger hover:text-danger [&_svg]:text-danger")} disabled={busy || revoked} onClick={pick(a.revoke)}><Ban /> Revoke link</button>
         </div></div>
       )}
