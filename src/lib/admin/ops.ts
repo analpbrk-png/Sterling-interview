@@ -4,6 +4,7 @@
  * security allows these writes only for users whose role is admin, so a
  * student calling them gets nothing back.
  */
+import { copyDialog } from "@/components/ui/dialog";
 import { z } from "zod";
 import { BASE_PATH, createClient } from "@/lib/supabase/client";
 import { fbool, fint, fopt, fstr } from "@/lib/use-action";
@@ -425,7 +426,7 @@ export async function copyToClipboard(text: string) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    window.prompt("Copy this link:", text);
+    await copyDialog(text);
   }
 }
 

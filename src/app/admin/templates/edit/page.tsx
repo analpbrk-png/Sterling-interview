@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BASE_PATH, createClient } from "@/lib/supabase/client";
@@ -45,7 +46,7 @@ export default function EditTemplate() {
       <PageHeader title={t?.name ?? "New template"} description={<Link href="/admin/templates/" className="inline-flex items-center gap-1 text-sm font-medium text-accent-fg hover:underline">← Templates</Link>} />
       <FlashBar flash={flash ?? pageFlash} />
       <TemplateForm key={t?.updated_at ?? "new"} t={t ?? DEFAULTS(university ?? null)} universities={universities} onSave={onSave} busy={busy} />
-      {t && <Button className="mt-6" variant="danger" disabled={busy} onClick={() => window.confirm("Delete this template?") && void run(async () => { await deleteTemplate(t.id); setFlash({ tone: "ok", text: "Template deleted." }); router.push("/admin/templates/"); })}>Delete template</Button>}
+      {t && <Button className="mt-6" variant="danger" disabled={busy} onClick={() => void confirmDialog("Delete this template?").then((ok) => { if (ok) void run(async () => { await deleteTemplate(t.id); setFlash({ tone: "ok", text: "Template deleted." }); router.push("/admin/templates/"); }); })}>Delete template</Button>}
     </>
   );
 }

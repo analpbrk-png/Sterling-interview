@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import { useAuth } from "@/components/auth-provider";
 import { createClient } from "@/lib/supabase/client";
 import { must, useLoad } from "@/lib/use-load";
@@ -42,7 +43,7 @@ export default function Settings() {
           <div><Button type="submit" disabled={busy}><Save /> Save settings</Button></div>
         </form>
         <Section title="Run retention cleanup" icon={Trash2} description="Permanently deletes student CVs, and answer recordings with their transcripts and analysis, older than their retention periods.">
-          <Button variant="danger" disabled={busy} onClick={() => window.confirm("Permanently delete documents older than the retention period?") && void run(runRetention)}><Trash2 /> Run now</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void confirmDialog("Permanently delete documents older than the retention period?").then((ok) => { if (ok) void run(runRetention); })}><Trash2 /> Run now</Button>
         </Section>
         <Section title="Appearance" icon={Palette} description="Light, dark or follow this device. Saved per browser.">
           <ThemeToggle />

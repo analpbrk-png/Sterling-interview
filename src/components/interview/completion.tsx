@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import { Check, Clock3, GraduationCap, ListChecks, Mic, School } from "lucide-react";
 import type { UploadStatus } from "@/lib/interview/audio-uploads";
 import { Button, Card, Notice, ProgressBar } from "@/components/ui";
@@ -71,8 +72,8 @@ export function Completion({ data, universityName, courseName, onDone, onAgain, 
               </div>
             )}
             <div className="mt-7 flex flex-col sm:flex-row gap-3 justify-center">
-              <Button size="lg" className="sm:min-w-40" onClick={() => {
-                if (audio && audio.uploads.some((u) => u.state === "queued" || u.state === "uploading") && !window.confirm("Some recorded answers are still saving. Leave now? They will be saved the next time you open your link on this device.")) return;
+              <Button size="lg" className="sm:min-w-40" onClick={async () => {
+                if (audio && audio.uploads.some((u) => u.state === "queued" || u.state === "uploading") && !(await confirmDialog("Some recorded answers are still saving. Leave now? They will be saved the next time you open your link on this device.", { title: "Still saving", confirmLabel: "Leave", danger: false }))) return;
                 onDone();
               }}>Done</Button>
               {onAgain && <Button size="lg" variant="secondary" onClick={onAgain}>Practice again</Button>}

@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Badge, Button, Card, Notice } from "@/components/ui";
@@ -53,7 +54,7 @@ export function CourseDocuments({ courseId, officialUrl, onAddModules }: { cours
     if (data?.signedUrl) window.open(data.signedUrl, "_blank", "noopener");
   };
   const remove = async (d: { id: string; storage_path: string }) => {
-    if (!window.confirm("Delete this document?")) return;
+    if (!(await confirmDialog("Delete this document?"))) return;
     await s.storage.from("student-documents").remove([d.storage_path]);
     await s.from("course_documents").delete().eq("id", d.id);
     load();

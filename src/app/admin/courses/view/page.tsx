@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
@@ -50,7 +51,7 @@ export default function CoursePage() {
             <Checkbox name="is_active" label="Active (students can choose it)" defaultChecked={c.is_active} />
             <Button type="submit" disabled={busy}>Save course</Button>
           </form>
-          <Button className="mt-4" variant="danger" disabled={busy} onClick={() => window.confirm("Delete this course?") && void run(async () => { await deleteCourse(c.id); setFlash({ tone: "ok", text: "Course deleted." }); router.push(`/admin/universities/view/?id=${uni.id}`); })}>Delete course</Button>
+          <Button className="mt-4" variant="danger" disabled={busy} onClick={() => void confirmDialog("Delete this course?").then((ok) => { if (ok) void run(async () => { await deleteCourse(c.id); setFlash({ tone: "ok", text: "Course deleted." }); router.push(`/admin/universities/view/?id=${uni.id}`); }); })}>Delete course</Button>
         </Card>
         <div className="grid gap-6 content-start">
           <CourseDocuments courseId={c.id} officialUrl={c.official_url} onAddModules={(m) => setExtraModules(m)} />
@@ -63,7 +64,7 @@ export default function CoursePage() {
                   <p className="text-sm text-ink-2 whitespace-pre-wrap">{d.content}</p>
                   {d.source_url && <a href={d.source_url} className="text-xs text-accent-fg break-all" target="_blank" rel="noreferrer">{d.source_url}</a>}
                 </div>
-                <Button variant="ghost" disabled={busy} onClick={() => window.confirm("Remove this detail?") && void run(async () => { await deleteCourseDetail(d.id); await reload(); return "Detail removed."; })}>Remove</Button>
+                <Button variant="ghost" disabled={busy} onClick={() => void confirmDialog("Remove this detail?").then((ok) => { if (ok) void run(async () => { await deleteCourseDetail(d.id); await reload(); return "Detail removed."; }); })}>Remove</Button>
               </div>
             )) : <p className="p-4 text-sm text-muted">No facts yet.</p>}
           </Card>

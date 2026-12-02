@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Ban, BarChart3, Copy, Eye, Infinity as InfinityIcon, ListOrdered, MoreHorizontal, RefreshCw, RotateCcw } from "lucide-react";
@@ -19,8 +20,8 @@ function rules(row: ProgressRow) {
 function actions(row: ProgressRow, run: Run) {
   return {
     copy: () => void run(async () => { await copyToClipboard(await getInvitationLink(row.id)); return `Link for ${row.student_name} copied.`; }),
-    revoke: () => window.confirm(`Revoke ${row.student_name}'s link? It will stop working immediately.`) && void run(async () => { await revokeInvitation(row.id); return "Link revoked."; }),
-    regenerate: () => window.confirm("Create a new link? The old link stops working.") && void run(async () => { const url = await regenerateInvitation(row.id); await copyToClipboard(url); return "New link created and copied. The old link no longer works."; }),
+    revoke: () => void confirmDialog(`Revoke ${row.student_name}'s link? It will stop working immediately.`).then((ok) => { if (ok) void run(async () => { await revokeInvitation(row.id); return "Link revoked."; }); }),
+    regenerate: () => void confirmDialog("Create a new link? The old link stops working.").then((ok) => { if (ok) void run(async () => { const url = await regenerateInvitation(row.id); await copyToClipboard(url); return "New link created and copied. The old link no longer works."; }); }),
     retry: () => void run(async () => { await allowRetry(row.id); return `${row.student_name} can take the interview again.`; }),
     unlimited: () => void run(async () => { await allowUnlimited(row.id); return `${row.student_name} can now practise as often as they like on the same link.`; }),
   };

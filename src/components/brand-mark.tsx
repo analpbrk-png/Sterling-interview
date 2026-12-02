@@ -21,6 +21,27 @@ export function SterlingLogo({ width = 140, className, alt = "Sterling Study Abr
   );
 }
 
+/**
+ * Only the bird from the original Sterling logo (for small spaces such as the
+ * collapsed sidebar). The same unmodified image is shown, cropped by its box and
+ * a clip that hides the start of the wordmark; nothing is redrawn or recoloured.
+ */
+// Bird bounds in the 2000×717 source image.
+const BIRD = { x: 150, y: 125, w: 490, h: 475, textX: 604, textY: 213 };
+export function SterlingBird({ size = 40, className, alt = "Sterling Study Abroad" }: { size?: number; className?: string; alt?: string }) {
+  const k = size / BIRD.w;
+  return (
+    <span className={cx("sterling-bird relative inline-block overflow-hidden", className)} style={{ width: size, height: Math.round(BIRD.h * k) }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`${BASE_PATH}/brand/sterling-logo.webp`} alt={alt} width={LOGO_W} height={LOGO_H} decoding="async"
+        style={{
+          position: "absolute", maxWidth: "none", width: LOGO_W * k, height: "auto", left: -BIRD.x * k, top: -BIRD.y * k,
+          clipPath: `polygon(0 0, 100% 0, 100% ${(BIRD.textY / LOGO_H) * 100}%, ${(BIRD.textX / LOGO_W) * 100}% ${(BIRD.textY / LOGO_H) * 100}%, ${(BIRD.textX / LOGO_W) * 100}% 100%, 0 100%)`,
+        }} />
+    </span>
+  );
+}
+
 export function BrandMark({ href = "/", compact = false, label = true }: { href?: string; compact?: boolean; label?: boolean }) {
   return (
     <Link href={href} className="inline-flex items-center gap-3 min-w-0" aria-label={`${brand.name} home`}>

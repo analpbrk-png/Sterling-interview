@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -396,7 +397,7 @@ export default function InterviewAnalysis() {
 
       {!noAudio && (
         <Section className="mt-6" icon={Trash2} title="Delete recordings" description="Permanently deletes this attempt's recordings (audio and video), transcripts and analysis. Completion data stays.">
-          <Button variant="danger" disabled={busy} onClick={() => window.confirm(`Permanently delete ${uploaded.length} recording(s) and their transcripts and analysis? This cannot be undone.`) && void run(async () => { const n = await deleteSessionAudio([session.id]); pcmCache.current.clear(); await reload(); return `${n} recording(s) deleted.`; })}><Trash2 /> Delete recordings for this attempt</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void confirmDialog(`Permanently delete ${uploaded.length} recording(s) and their transcripts and analysis? This cannot be undone.`).then((ok) => { if (ok) void run(async () => { const n = await deleteSessionAudio([session.id]); pcmCache.current.clear(); await reload(); return `${n} recording(s) deleted.`; }); })}><Trash2 /> Delete recordings for this attempt</Button>
         </Section>
       )}
     </>

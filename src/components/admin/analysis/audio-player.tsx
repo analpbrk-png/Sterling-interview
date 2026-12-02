@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
-import { cx, Spinner } from "@/components/ui";
+import { cx, Select, Spinner } from "@/components/ui";
 
 export interface LoadedAudio {
   blob: Blob;
@@ -109,9 +109,9 @@ export function AudioPlayer({ load, label }: { load: () => Promise<LoadedAudio>;
             <span>{fmt(t)} / {fmt(dur)}</span>
             <label className="inline-flex items-center gap-1">
               <span className="sr-only">Playback speed</span>
-              <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-xs">
-                {SPEEDS.map((s) => <option key={s} value={s}>{s}×</option>)}
-              </select>
+              <Select aria-label="Playback speed" value={String(speed)} onChange={(e) => setSpeed(Number(e.target.value))} className="w-auto h-7! rounded-lg! pl-2! pr-7! text-xs!">
+                {SPEEDS.map((s) => <option key={s} value={String(s)}>{s}×</option>)}
+              </Select>
             </label>
           </div>
         </div>

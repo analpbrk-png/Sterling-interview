@@ -6,7 +6,7 @@ import {
   BookOpenCheck, Building2, GraduationCap, LayoutDashboard, LayoutTemplate,
   ListChecks, LogOut, Menu, PanelLeftClose, PanelLeftOpen, PlusCircle, Settings2, Sparkles, X, type LucideIcon,
 } from "lucide-react";
-import { SterlingLogo } from "@/components/brand-mark";
+import { SterlingBird, SterlingLogo } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth, type AppUser } from "@/components/auth-provider";
 import { cx } from "@/components/ui";
@@ -113,7 +113,8 @@ function Sidebar({ path, collapsed, user, onToggle, onClose }: { path: string; c
     <>
       <div className="sb-head flex items-center gap-2 h-[76px] shrink-0 px-4">
         <Link href="/admin/" aria-label={`${brand.name} dashboard`} className="sb-logo block overflow-hidden min-w-0">
-          <SterlingLogo width={160} className="on-dark" />
+          <SterlingLogo width={160} className="on-dark sb-logo-full" />
+          <SterlingBird size={40} className="sb-logo-bird" alt="" />
         </Link>
         {onToggle && (
           <button

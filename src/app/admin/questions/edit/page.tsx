@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
@@ -57,7 +58,7 @@ export default function EditQuestion() {
       )}
       <QuestionForm key={q?.updated_at ?? "new"} q={q ?? BLANK} categories={categories} universities={universities} onSave={onSave} busy={busy} />
       {q && q.origin !== "imported" && (
-        <Button className="mt-6" variant="danger" disabled={busy} onClick={() => window.confirm("Delete this question permanently?") && void run(async () => { await deleteQuestion(q.id, q.origin); setFlash({ tone: "ok", text: "Question deleted." }); router.push("/admin/questions/"); })}>Delete question</Button>
+        <Button className="mt-6" variant="danger" disabled={busy} onClick={() => void confirmDialog("Delete this question permanently?").then((ok) => { if (ok) void run(async () => { await deleteQuestion(q.id, q.origin); setFlash({ tone: "ok", text: "Question deleted." }); router.push("/admin/questions/"); }); })}>Delete question</Button>
       )}
     </>
   );

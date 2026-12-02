@@ -123,9 +123,7 @@ export function Input({ className, ...p }: ComponentProps<"input">) {
 export function Textarea({ className, ...p }: ComponentProps<"textarea">) {
   return <textarea className={cx(inputCls, "h-auto py-2.5 leading-relaxed", className)} {...p} />;
 }
-export function Select({ className, ...p }: ComponentProps<"select">) {
-  return <select className={cx(inputCls, "app-select", className)} {...p} />;
-}
+export { Select } from "./select";
 
 export function Checkbox({ label, hint, ...p }: ComponentProps<"input"> & { label: string; hint?: string }) {
   return (

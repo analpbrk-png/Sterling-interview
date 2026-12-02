@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
@@ -163,11 +164,11 @@ export default function InvitationRecord() {
             </Card>
           )}
 
-          <Button variant="danger" disabled={busy} onClick={() => window.confirm(`Delete ${row.student_name}'s interview, CV and progress permanently?`) && void run(async () => {
+          <Button variant="danger" disabled={busy} onClick={() => void confirmDialog(`Delete ${row.student_name}'s interview, CV and progress permanently?`).then((ok) => { if (ok) void run(async () => {
             await deleteInvitation(row.id);
             setFlash({ tone: "ok", text: "Interview deleted." });
             router.push("/admin/");
-          })}>Delete interview</Button>
+          }); })}>Delete interview</Button>
         </div>
       </div>
     </>

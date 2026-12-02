@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
@@ -48,7 +49,7 @@ export default function UniversityPage() {
             <Checkbox name="is_active" label="Active (students can choose it)" defaultChecked={u.is_active} />
             <Button type="submit" disabled={busy}>Save</Button>
           </form>
-          <Button className="mt-4" variant="danger" disabled={busy} onClick={() => window.confirm("Delete this university and all its courses?") && void run(async () => { await deleteUniversity(u.id); setFlash({ tone: "ok", text: "University deleted." }); router.push("/admin/universities/"); })}>Delete university</Button>
+          <Button className="mt-4" variant="danger" disabled={busy} onClick={() => void confirmDialog("Delete this university and all its courses?").then((ok) => { if (ok) void run(async () => { await deleteUniversity(u.id); setFlash({ tone: "ok", text: "University deleted." }); router.push("/admin/universities/"); }); })}>Delete university</Button>
         </Card>
         <div className="grid gap-6 content-start">
           <Card className="divide-y divide-line">

@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   effectsOf,
@@ -250,7 +251,7 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
   }
 
   async function endEarly() {
-    if (!window.confirm("End this interview now? Your adviser will see it as interrupted.")) return;
+    if (!(await confirmDialog("End this interview now? Your adviser will see it as interrupted."))) return;
     releaseDevices();
     await api?.abandon().catch(() => {});
     onExit();
