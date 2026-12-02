@@ -24,7 +24,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned: newer CLIs changed how --password works with linked projects.
+          version: 2.116.0
       - name: Check configuration
         id: cfg
         run: |
@@ -32,9 +33,22 @@ jobs:
           echo "migrations=$([ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$PROJECT_REF" ] && [ -n "$SUPABASE_DB_PASSWORD" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
       - name: Apply migrations
         if: steps.cfg.outputs.migrations == 'yes'
+        env:
+          # Migrations up to this version were applied to the live project before this
+          # workflow could run. If the history table does not list them, they are recorded
+          # as applied instead of being run again (migration 5 deletes session rows).
+          BASELINE: "20261124000007"
         run: |
           supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-          supabase db push --password "$SUPABASE_DB_PASSWORD"
+          pending=$(supabase db push --linked --dry-run --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee /dev/stderr | grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' | cut -c1-14 || true)
+          for v in $pending; do
+            if [ "$v" -le "$BASELINE" ]; then
+              echo "Recording already-applied migration $v"
+              supabase migration repair "$v" --status applied --linked --password "$SUPABASE_DB_PASSWORD"
+            fi
+          done
+          supabase db push --linked --dry-run --password "$SUPABASE_DB_PASSWORD"
+          supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
       - name: Deploy Edge Functions
         if: steps.cfg.outputs.functions == 'yes'
         run: |
