@@ -7,13 +7,13 @@ import { createClient } from "@/lib/supabase/client";
 import { maybe, must, useLoad, useParam } from "@/lib/use-load";
 import { useAction } from "@/lib/use-action";
 import { setFlash } from "@/lib/flash";
-import { attachResume, deleteInvitation } from "@/lib/admin/ops";
+import { attachResume, deleteAttempt, deleteInvitation, deleteResume } from "@/lib/admin/ops";
 import { percent, stageLabel, STATUS_INFO, useLiveChanges, type ProgressRow } from "@/lib/admin/progress";
 import { LinkActions } from "@/components/admin/link-actions";
 import { PersonalisePanel } from "@/components/admin/personalise-panel";
 import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, FlashBar, LinkButton, LoadError, Loading, PageHeader, ProgressBar } from "@/components/ui";
-import { BarChart3 } from "lucide-react";
+import { BarChart3, Trash2 } from "lucide-react";
 import { formatDate, formatDuration, STATUS_LABEL } from "@/lib/format";
 
 const Q_STATE: Record<string, { label: string; tone: "neutral" | "accent" | "ok" | "warn" }> = {
@@ -148,6 +148,9 @@ export default function InvitationRecord() {
             <input ref={fileRef} type="file" accept=".pdf,.docx" className="sr-only" aria-label="Attach CV"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void run(async () => { const m = await attachResume(row.id, f); await reload(); return m; }); }} />
             <Button variant="secondary" disabled={busy} onClick={() => fileRef.current?.click()}>{docs.length ? "Replace CV" : "Attach CV"}</Button>
+            {docs.length > 0 && (
+              <Button variant="ghost" disabled={busy} onClick={() => void confirmDialog("Permanently delete this CV file? The reviewed background text stays until you edit it. This cannot be undone.").then((ok) => { if (ok) void run(async () => { await deleteResume(row.id); await reload(); return "CV deleted."; }); })}><Trash2 /> Delete CV</Button>
+            )}
           </Card>
 
           {sessions.length > 0 && (
@@ -155,16 +158,23 @@ export default function InvitationRecord() {
               <h2 className="font-display text-[17px] font-semibold">Attempts</h2>
               <p className="text-xs text-muted -mt-1">Same student record and link for every attempt. Open an attempt to see its recordings and feedback.</p>
               {sessions.map((s, i) => (
-                <Link key={s.id} href={`/admin/invitations/analysis/?id=${row.id}&session=${s.id}`} className="flex justify-between gap-2 rounded-lg px-2 py-1.5 -mx-2 hover:bg-surface-2">
-                  <span className="font-medium">Attempt {sessions.length - i} <span className="font-normal text-muted">· {formatDate(s.created_at)}</span></span>
-                  <span className="text-muted">{STATUS_LABEL[s.status]}{s.duration_seconds != null ? ` · ${formatDuration(s.duration_seconds)}` : ""}</span>
-                </Link>
+                <div key={s.id} className="flex items-center gap-1 -mx-2">
+                  <Link href={`/admin/invitations/analysis/?id=${row.id}&session=${s.id}`} className="flex flex-1 min-w-0 justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-2">
+                    <span className="font-medium">Attempt {sessions.length - i} <span className="font-normal text-muted">· {formatDate(s.created_at)}</span></span>
+                    <span className="text-muted">{STATUS_LABEL[s.status]}{s.duration_seconds != null ? ` · ${formatDuration(s.duration_seconds)}` : ""}</span>
+                  </Link>
+                  <button type="button" disabled={busy} aria-label={`Delete attempt ${sessions.length - i}`} title="Delete this attempt"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger disabled:opacity-40"
+                    onClick={() => void confirmDialog(`Permanently delete attempt ${sessions.length - i}? Its recordings, transcripts and feedback are deleted, and the attempt is given back to the student. This cannot be undone.`).then((ok) => { if (ok) void run(async () => { await deleteAttempt(s.id); await reload(); return `Attempt ${sessions.length - i} deleted.`; }); })}>
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
               ))}
               {sessions[0]?.generation_notice && <p className="text-xs text-warn">{sessions[0].generation_notice}</p>}
             </Card>
           )}
 
-          <Button variant="danger" disabled={busy} onClick={() => void confirmDialog(`Delete ${row.student_name}'s interview, CV and progress permanently?`).then((ok) => { if (ok) void run(async () => {
+          <Button variant="danger" disabled={busy} onClick={() => void confirmDialog(`Permanently delete ${row.student_name}'s interview? This removes the student record, link, CV, every attempt, recordings, transcripts and feedback. This cannot be undone.`).then((ok) => { if (ok) void run(async () => {
             await deleteInvitation(row.id);
             setFlash({ tone: "ok", text: "Interview deleted." });
             router.push("/admin/");

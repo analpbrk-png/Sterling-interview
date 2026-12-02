@@ -2,9 +2,9 @@
 import { confirmDialog } from "@/components/ui/dialog";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Ban, BarChart3, Copy, Eye, Infinity as InfinityIcon, ListOrdered, MoreHorizontal, RefreshCw, RotateCcw } from "lucide-react";
+import { Ban, BarChart3, Copy, Eye, Infinity as InfinityIcon, ListOrdered, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { Button, cx } from "@/components/ui";
-import { allowRetry, allowUnlimited, copyToClipboard, getInvitationLink, regenerateInvitation, revokeInvitation } from "@/lib/admin/ops";
+import { allowRetry, allowUnlimited, copyToClipboard, deleteInvitation, getInvitationLink, regenerateInvitation, revokeInvitation } from "@/lib/admin/ops";
 import type { ProgressRow } from "@/lib/admin/progress";
 
 type Run = (fn: () => Promise<string | void>) => Promise<void>;
@@ -23,6 +23,7 @@ function actions(row: ProgressRow, run: Run) {
     revoke: () => void confirmDialog(`Revoke ${row.student_name}'s link? It will stop working immediately.`).then((ok) => { if (ok) void run(async () => { await revokeInvitation(row.id); return "Link revoked."; }); }),
     regenerate: () => void confirmDialog("Create a new link? The old link stops working.").then((ok) => { if (ok) void run(async () => { const url = await regenerateInvitation(row.id); await copyToClipboard(url); return "New link created and copied. The old link no longer works."; }); }),
     retry: () => void run(async () => { await allowRetry(row.id); return `${row.student_name} can take the interview again.`; }),
+    remove: () => void confirmDialog(`Permanently delete ${row.student_name}'s interview? This removes the student record, link, CV, every attempt, recordings, transcripts and feedback. This cannot be undone.`).then((ok) => { if (ok) void run(async () => { await deleteInvitation(row.id); return `${row.student_name}'s interview was deleted.`; }); }),
     unlimited: () => void run(async () => { await allowUnlimited(row.id); return `${row.student_name} can now practise as often as they like on the same link.`; }),
   };
 }
@@ -78,6 +79,7 @@ export function RowActions({ row, run, busy, compact = false }: { row: ProgressR
           <button role="menuitem" type="button" className={item} disabled={busy || retryDisabled} onClick={pick(a.retry)}><RotateCcw /> Allow retry</button>
           {!unlimited && <button role="menuitem" type="button" className={item} disabled={busy} onClick={pick(a.unlimited)}><InfinityIcon /> Unlimited attempts</button>}
           <button role="menuitem" type="button" className={cx(item, "text-danger hover:text-danger [&_svg]:text-danger")} disabled={busy || revoked} onClick={pick(a.revoke)}><Ban /> Revoke link</button>
+          <button role="menuitem" type="button" className={cx(item, "text-danger hover:text-danger [&_svg]:text-danger")} disabled={busy} onClick={pick(a.remove)}><Trash2 /> Delete interview</button>
         </div></div>
       )}
     </div>

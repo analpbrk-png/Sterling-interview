@@ -57,8 +57,8 @@ export default function EditQuestion() {
         </div>
       )}
       <QuestionForm key={q?.updated_at ?? "new"} q={q ?? BLANK} categories={categories} universities={universities} onSave={onSave} busy={busy} />
-      {q && q.origin !== "imported" && (
-        <Button className="mt-6" variant="danger" disabled={busy} onClick={() => void confirmDialog("Delete this question permanently?").then((ok) => { if (ok) void run(async () => { await deleteQuestion(q.id, q.origin); setFlash({ tone: "ok", text: "Question deleted." }); router.push("/admin/questions/"); }); })}>Delete question</Button>
+      {q && (
+        <Button className="mt-6" variant="danger" disabled={busy} onClick={() => void confirmDialog(q.origin === "imported" ? "Delete this imported question permanently? It is removed from the bank; past interviews keep the wording they showed. This cannot be undone." : "Delete this question permanently? This cannot be undone.").then((ok) => { if (ok) void run(async () => { await deleteQuestion(q.id, q.origin); setFlash({ tone: "ok", text: "Question deleted." }); router.push("/admin/questions/"); }); })}>Delete question</Button>
       )}
     </>
   );

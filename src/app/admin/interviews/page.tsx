@@ -31,7 +31,7 @@ export default function InterviewsPage() {
           ))}
         </div>
       </div>
-      <InterviewsTable rows={rows} run={run} busy={busy} status={status} onStatus={setStatus} />
+      <InterviewsTable rows={rows} run={(fn) => run(async () => { const m = await fn(); await reload(); return m; })} busy={busy} status={status} onStatus={setStatus} />
     </>
   );
 }

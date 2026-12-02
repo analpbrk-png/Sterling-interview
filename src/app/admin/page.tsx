@@ -91,7 +91,7 @@ export default function AdminDashboard() {
         <div><h2 className="text-xl font-semibold">{status ? STATUS_INFO[status as InviteStatus].label : "Recent"} interviews</h2><p className="text-sm text-muted">Newest first.</p></div>
         <LinkButton variant="ghost" size="sm" href="/admin/interviews/">Manage all</LinkButton>
       </div>
-      <InterviewsTable rows={rows} run={run} busy={busy} status={status} onStatus={setStatus} showFilters={false} limit={8} />
+      <InterviewsTable rows={rows} run={(fn) => run(async () => { const m = await fn(); await reload(); return m; })} busy={busy} status={status} onStatus={setStatus} showFilters={false} limit={8} />
       <Card className="mt-6 px-4 py-3 text-xs text-muted bg-surface-2/60 shadow-none">Progress shows question completion and activity only. Answers are not recorded or scored.</Card>
     </>
   );

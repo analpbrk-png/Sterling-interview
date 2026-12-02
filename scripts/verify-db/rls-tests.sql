@@ -144,4 +144,37 @@ do $$ declare inv uuid; sid uuid := gen_random_uuid(); qid uuid := gen_random_uu
   exception when check_violation then null; when unique_violation then null; end;
   if not (select 'video/mp4' = any (allowed_mime_types) and file_size_limit = 52428800 from storage.buckets where id = 'interview-audio') then raise exception 'FAIL: bucket not widened for video'; end if;
 end $$;
+-- Deleting one attempt gives the attempt back (migration 9).
+do $$ declare inv uuid; sid uuid := gen_random_uuid(); n int; begin
+  select id into inv from public.interview_invitations where student_ref = 'R1';
+  update public.interview_invitations set attempts_used = 2 where id = inv;
+  insert into public.interview_sessions (id, invitation_id, status, question_count, university_name, course_name, generation_mode, config)
+    values (sid, inv, 'completed', 1, 'U', 'C', 'bank_only', '{}');
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000ad', true);
+  set local role authenticated;
+  perform public.admin_delete_session(sid);
+  reset role;
+  if exists (select 1 from public.interview_sessions where id = sid) then raise exception 'FAIL: session not deleted'; end if;
+  select attempts_used into n from public.interview_invitations where id = inv;
+  if n <> 1 then raise exception 'FAIL: attempt not given back (%)', n; end if;
+end $$;
+
+-- Full delete removes the interview, its sessions and its Vault token copy (migration 9).
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000ad', false);
+do $$ declare v record; s uuid; begin
+  select * into v from public.admin_create_invitation('{"student_name":"Gone","student_ref":"D1","university_id":"10000000-0000-0000-0000-000000000001","course_id":"20000000-0000-0000-0000-000000000001"}');
+  select token_secret_id into s from public.interview_invitations where id = v.id;
+  perform public.admin_delete_invitation(v.id);
+  if exists (select 1 from public.interview_invitations where id = v.id) then raise exception 'FAIL: invitation not deleted'; end if;
+  reset role;
+  if exists (select 1 from vault.secrets where id = s) then raise exception 'FAIL: vault token copy left behind'; end if;
+end $$;
+reset role;
+set role anon;
+do $$ begin
+  begin perform public.admin_delete_invitation(gen_random_uuid()); raise exception 'FAIL: anon can delete';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
 select 'ALL INVITATION CHECKS PASSED' as result;

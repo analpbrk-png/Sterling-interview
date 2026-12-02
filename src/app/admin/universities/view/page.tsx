@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { maybe, must, useLoad, useParam } from "@/lib/use-load";
 import { useAction } from "@/lib/use-action";
 import { setFlash, useFlash } from "@/lib/flash";
-import { deleteUniversity, saveCourse, saveUniversity } from "@/lib/admin/ops";
+import { countInterviews, deleteUniversity, saveCourse, saveUniversity } from "@/lib/admin/ops";
 import { Badge, Button, Card, Checkbox, Field, FlashBar, Input, LinkButton, LoadError, Loading, PageHeader, Textarea } from "@/components/ui";
 
 export default function UniversityPage() {
@@ -49,7 +49,7 @@ export default function UniversityPage() {
             <Checkbox name="is_active" label="Active (students can choose it)" defaultChecked={u.is_active} />
             <Button type="submit" disabled={busy}>Save</Button>
           </form>
-          <Button className="mt-4" variant="danger" disabled={busy} onClick={() => void confirmDialog("Delete this university and all its courses?").then((ok) => { if (ok) void run(async () => { await deleteUniversity(u.id); setFlash({ tone: "ok", text: "University deleted." }); router.push("/admin/universities/"); }); })}>Delete university</Button>
+          <Button className="mt-4" variant="danger" disabled={busy} onClick={() => void countInterviews({ universityId: u.id }).then((n) => confirmDialog(`Permanently delete ${u.name}, all its courses and documents${n ? `, and ${n} student interview${n === 1 ? "" : "s"} with their CVs and recordings` : ""}? This cannot be undone.`)).then((ok) => { if (ok) void run(async () => { await deleteUniversity(u.id); setFlash({ tone: "ok", text: "University deleted." }); router.push("/admin/universities/"); }); })}>Delete university</Button>
         </Card>
         <div className="grid gap-6 content-start">
           <Card className="divide-y divide-line">

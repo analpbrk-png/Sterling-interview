@@ -42,9 +42,38 @@ export async function saveUniversity(form: FormData): Promise<string> {
   return res.data!.id;
 }
 
+/** How many interviews (student records) would go with a university or course. */
+export async function countInterviews(filter: { universityId?: string; courseId?: string }): Promise<number> {
+  let q = db().from("interview_invitations").select("id", { count: "exact", head: true });
+  if (filter.universityId) q = q.eq("university_id", filter.universityId);
+  if (filter.courseId) q = q.eq("course_id", filter.courseId);
+  const { count } = await q;
+  return count ?? 0;
+}
+
+/** Permanently deletes every interview for a university or course (files included). */
+async function deleteInterviewsFor(filter: { universityId?: string; courseId?: string }) {
+  let q = db().from("interview_invitations").select("id");
+  if (filter.universityId) q = q.eq("university_id", filter.universityId);
+  if (filter.courseId) q = q.eq("course_id", filter.courseId);
+  const { data } = await q;
+  for (const r of data ?? []) await deleteInvitation(r.id);
+}
+
+/** Removes the stored course documents (files) of the given courses; their rows cascade. */
+async function deleteCourseFiles(courseIds: string[]) {
+  if (!courseIds.length) return;
+  const { data: docs } = await db().from("course_documents").select("storage_path").in("course_id", courseIds);
+  if (docs?.length) await db().storage.from("student-documents").remove(docs.map((d) => d.storage_path));
+}
+
+/** Permanently deletes a university with its courses, details, documents and every interview for it. */
 export async function deleteUniversity(id: string) {
+  await deleteInterviewsFor({ universityId: id });
+  const { data: courses } = await db().from("courses").select("id").eq("university_id", id);
+  await deleteCourseFiles((courses ?? []).map((c) => c.id));
   const { error } = await db().from("universities").delete().eq("id", id);
-  if (error) fail("Students have applications for this university. Deactivate it instead.");
+  if (error) fail(`Could not delete the university: ${error.message}`);
 }
 
 export async function saveCourse(form: FormData, adminId: string): Promise<string> {
@@ -67,9 +96,12 @@ export async function saveCourse(form: FormData, adminId: string): Promise<strin
   return res.data!.id;
 }
 
+/** Permanently deletes a course with its details, documents and every interview for it. */
 export async function deleteCourse(id: string) {
+  await deleteInterviewsFor({ courseId: id });
+  await deleteCourseFiles([id]);
   const { error } = await db().from("courses").delete().eq("id", id);
-  if (error) fail("Students have applied to this course. Deactivate it instead.");
+  if (error) fail(`Could not delete the course: ${error.message}`);
 }
 
 export async function addCourseDetail(form: FormData) {
@@ -84,7 +116,8 @@ export async function addCourseDetail(form: FormData) {
 }
 
 export async function deleteCourseDetail(id: string) {
-  await db().from("university_course_details").delete().eq("id", id);
+  const { error } = await db().from("university_course_details").delete().eq("id", id);
+  if (error) fail("Could not remove the detail.");
 }
 
 // ---------------------------------------------------------------------------
@@ -122,7 +155,9 @@ export async function saveTemplate(form: FormData): Promise<string> {
 }
 
 export async function deleteTemplate(id: string) {
-  await db().from("interview_templates").delete().eq("id", id);
+  // Interviews that used it keep their own copy of the settings (template_id becomes empty).
+  const { error } = await db().from("interview_templates").delete().eq("id", id);
+  if (error) fail("Could not delete the template.");
 }
 
 // ---------------------------------------------------------------------------
@@ -211,9 +246,11 @@ export async function bulkReview(ids: string[], intent: "approve" | "reject" | "
   return `${ids.length} deactivated.`;
 }
 
-export async function deleteQuestion(id: string, origin: string) {
-  if (origin === "imported") fail("Imported source records are kept for traceability. Reject or deactivate it instead.");
-  await db().from("question_bank").delete().eq("id", id);
+/** Permanently deletes a question (also imported ones). Past interviews keep the wording they showed. */
+export async function deleteQuestion(id: string, _origin?: string) {
+  void _origin;
+  const { error } = await db().from("question_bank").delete().eq("id", id);
+  if (error) fail(`Could not delete the question: ${error.message}`);
 }
 
 /** Reads a PDF in the browser and stores every detected item as pending review. */
@@ -413,13 +450,38 @@ export async function allowUnlimited(id: string) {
   if (error) fail("Could not change the attempt limit.");
 }
 
+/**
+ * Permanently deletes a student's interview: CV files, every recording file, then
+ * (in the database) the record, all attempts, transcripts, analysis, personalised
+ * questions and the stored link token. The link stops working immediately.
+ */
 export async function deleteInvitation(id: string) {
   const { data: docs } = await db().from("invitation_documents").select("storage_path").eq("invitation_id", id);
-  if (docs?.length) await db().storage.from("student-documents").remove(docs.map((d) => d.storage_path));
+  if (docs?.length) {
+    const { error } = await db().storage.from("student-documents").remove(docs.map((d) => d.storage_path));
+    if (error) fail("Could not delete the CV file.");
+  }
   const { data: sessions } = await db().from("interview_sessions").select("id").eq("invitation_id", id);
   if (sessions?.length) await deleteSessionAudio(sessions.map((x) => x.id));
-  const { error } = await db().from("interview_invitations").delete().eq("id", id);
+  const { error } = await db().rpc("admin_delete_invitation", { p_id: id });
   if (error) fail("Could not delete the interview.");
+}
+
+/** Permanently deletes one attempt (its recordings, transcripts and analysis) and gives the attempt back. */
+export async function deleteAttempt(sessionId: string) {
+  await deleteSessionAudio([sessionId]);
+  const { error } = await db().rpc("admin_delete_session", { p_id: sessionId });
+  if (error) fail("Could not delete the attempt.");
+}
+
+/** Permanently deletes a student's CV file. Their reviewed background text stays unless edited. */
+export async function deleteResume(invitationId: string) {
+  const { data: docs } = await db().from("invitation_documents").select("id, storage_path").eq("invitation_id", invitationId).eq("kind", "resume");
+  if (!docs?.length) return;
+  const { error: sErr } = await db().storage.from("student-documents").remove(docs.map((d) => d.storage_path));
+  if (sErr) fail("Could not delete the CV file.");
+  const { error } = await db().from("invitation_documents").delete().in("id", docs.map((d) => d.id));
+  if (error) fail("Could not delete the CV.");
 }
 
 export async function copyToClipboard(text: string) {
