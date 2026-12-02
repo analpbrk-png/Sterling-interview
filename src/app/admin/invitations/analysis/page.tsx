@@ -10,7 +10,7 @@ import { createClient } from "@/lib/supabase/client";
 import { maybe, must, useLoad, useParam } from "@/lib/use-load";
 import { useAction } from "@/lib/use-action";
 import { useLiveChanges } from "@/lib/admin/progress";
-import { deleteSessionAudio } from "@/lib/admin/ops";
+import { deleteSessionAudio, reconcilePendingRecordings } from "@/lib/admin/ops";
 import { formatDate, formatDuration } from "@/lib/format";
 import { AudioPlayer, peaksFrom, type LoadedAudio } from "@/components/admin/analysis/audio-player";
 import { VideoPlayer } from "@/components/admin/analysis/video-player";
@@ -19,6 +19,7 @@ import { BarChart, CategoryChart } from "@/components/admin/analysis/charts";
 import { DEFAULT_WHISPER, decodeTo16kMono, transcribe, useWhisperStatus, WHISPER_MODELS, wordCount, type WhisperModelId } from "@/lib/local-ai/whisper";
 import { analyseAnswerLocally, suggestImprovementsLocally } from "@/lib/local-ai/analyse";
 import { useAiMode, AiProgress } from "@/components/admin/local-ai";
+import { MODEL_LABEL, setVerified } from "@/lib/local-ai/engine";
 import { classifyFrames, framesFromPcm } from "@/lib/interview/vad";
 import { bandFor, DIMENSIONS, RUBRIC_VERSION, wordsPerMinute, type Dimension } from "@/lib/analysis/rubric";
 import {
@@ -65,7 +66,11 @@ export default function InterviewAnalysis() {
     const chosen = sessions.find((x) => x.id === (sessionId ?? sessionParam)) ?? sessions[0] ?? null;
     if (!chosen) return { inv, sessions, session: null, questions: [] as Q[], recs: [] as Rec[], trs: [] as Tr[], ans: [] as An[] };
     const questions = must(await s.from("interview_session_questions").select("id, position, question_text, question_id, answer_seconds, state, completion_method, answer_started_at, completed_at").eq("session_id", chosen.id).order("position")) as Q[];
-    const recs = must(await s.from("interview_answer_recordings").select("*").eq("session_id", chosen.id)) as Rec[];
+    let recs = must(await s.from("interview_answer_recordings").select("*").eq("session_id", chosen.id)) as Rec[];
+    // Files that reached storage without the final confirmation are checked and marked uploaded.
+    if (recs.some((r) => r.upload_status !== "uploaded") && await reconcilePendingRecordings(recs) > 0) {
+      recs = must(await s.from("interview_answer_recordings").select("*").eq("session_id", chosen.id)) as Rec[];
+    }
     const ids = recs.map((r) => r.id);
     const trs = ids.length ? must(await s.from("interview_transcripts").select("*").in("recording_id", ids)) as Tr[] : [];
     const ans = ids.length ? must(await s.from("interview_answer_analysis").select("*").in("recording_id", ids)) as An[] : [];
@@ -80,7 +85,9 @@ export default function InterviewAnalysis() {
   const [itemBusy, setItemBusy] = useState<string | null>(null);
   const [itemError, setItemError] = useState<Record<string, string>>({});
   const whisper = useWhisperStatus();
-  const { mode: aiMode, verified: aiVerified } = useAiMode();
+  const { mode: aiMode, support: aiSupport } = useAiMode();
+  // The model loads on demand; only a device known to be unsupported blocks feedback.
+  const aiUsable = aiSupport?.ok !== false;
 
   const download = useCallback(async (rec: Rec) => {
     const hit = pcmCache.current.get(rec.id);
@@ -128,7 +135,7 @@ export default function InterviewAnalysis() {
     return signed.signedUrl;
   }, []);
 
-  const transcribeOne = useCallback(async (rec: Rec) => {
+  const transcribeOne = useCallback(async (rec: Rec): Promise<{ text: string; status: string }> => {
     const s = createClient();
     try {
       const d = await download(rec);
@@ -138,6 +145,7 @@ export default function InterviewAnalysis() {
         model_used: `${r.model} (Transformers.js)`, error: null, reviewed_at: null, reviewed_by: null, updated_at: new Date().toISOString(),
       }, { onConflict: "recording_id" });
       if (e) throw new Error(e.message);
+      return { text: r.text, status: r.status };
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Transcription failed.";
       await s.from("interview_transcripts").upsert({ recording_id: rec.id, transcript_text: "", transcription_status: "failed", error: msg.slice(0, 500), model_used: whisperModel, updated_at: new Date().toISOString() }, { onConflict: "recording_id" });
@@ -153,10 +161,12 @@ export default function InterviewAnalysis() {
     return { recByQ, trByR, anByR };
   }, [data]);
 
-  const analyseOne = useCallback(async (rec: Rec, q: Q) => {
+  const analyseOne = useCallback(async (rec: Rec, q: Q, transcriptText?: string) => {
     if (!data || !view) return;
-    const tr = view.trByR.get(rec.id);
-    if (!tr || tr.transcription_status !== "completed") throw new Error("Transcribe this answer first.");
+    const saved = view.trByR.get(rec.id);
+    const text = transcriptText ?? (saved?.transcription_status === "completed" ? saved.transcript_text : null);
+    if (text == null) throw new Error("Transcribe this answer first.");
+    const tr = { transcript_text: text };
     const course = data.inv.courses as unknown as { name: string; modules: string[]; is_verified: boolean };
     const uni = data.inv.universities as unknown as { name: string };
     const rc = (data.inv.resume_context ?? {}) as { qualifications?: Array<{ title?: string }>; degree_subject?: string | null; experience?: Array<{ role?: string }>; career_objective?: string | null };
@@ -179,7 +189,22 @@ export default function InterviewAnalysis() {
       grammar_corrections: sug?.grammar ?? [], improved_answer: sug?.improvedAnswer ?? null,
     }, { onConflict: "recording_id" });
     if (e) throw new Error(e.message);
+    // A real analysis ran on this device: the local AI is working here.
+    setVerified({ model: MODEL_LABEL, at: new Date().toISOString(), sample: [] });
   }, [data, view]);
+
+  /** One click: transcribes the answer if needed, then analyses it (the model loads on first use). */
+  const feedbackOne = useCallback(async (rec: Rec, q: Q) => {
+    const saved = view?.trByR.get(rec.id);
+    let text = saved?.transcription_status === "completed" ? saved.transcript_text : null;
+    if (text == null) {
+      const t = await transcribeOne(rec);
+      if (t.status === "no_speech") throw new Error("No speech was detected in this recording, so there is nothing to give feedback on.");
+      if (t.status !== "completed") throw new Error("Transcription failed. Try again or use another device.");
+      text = t.text;
+    }
+    await analyseOne(rec, q, text);
+  }, [view, transcribeOne, analyseOne]);
 
   const runItem = async (key: string, fn: () => Promise<void>) => {
     setItemBusy(key);
@@ -241,7 +266,7 @@ export default function InterviewAnalysis() {
   const noAudio = uploaded.length === 0;
   const declined = session.audio_consent === false && inv.audio_consent === false;
   const needTranscribe = rows.filter((r) => r.ok && (!r.tr || r.tr.transcription_status === "failed"));
-  const needAnalyse = rows.filter((r) => r.ok && r.tr?.transcription_status === "completed" && (!r.an || r.an.transcript_snapshot !== r.tr.transcript_text));
+  const needAnalyse = rows.filter((r) => r.ok && r.tr?.transcription_status !== "no_speech" && (!r.an || !r.tr || r.an.transcript_snapshot !== r.tr.transcript_text));
   const catRows = DIMENSIONS.map((d) => { const v = analysed.map((r) => scoreOf(r.an, d.key)).filter((x): x is number => x != null); return { label: d.label, value: avg(v), n: v.length }; });
 
   return (
@@ -280,17 +305,18 @@ export default function InterviewAnalysis() {
               {whisper.state === "ready" && <p className="text-xs text-ok">{whisper.text}</p>}
               {whisper.state === "error" && <Notice tone="danger" title="Speech recognition unavailable on this device">{whisper.text}. Recordings remain available for playback.</Notice>}
               <Button variant="secondary" disabled={busy || !!bulk || !needTranscribe.length}
-                onClick={() => void run(async () => { const f = await runBulk("Transcribing", needTranscribe.map((r) => () => transcribeOne(r.ok!))); return f ? `${needTranscribe.length - f} transcribed, ${f} failed (see the questions below).` : `${needTranscribe.length} answer(s) transcribed.`; })}>
+                onClick={() => void run(async () => { const f = await runBulk("Transcribing", needTranscribe.map((r) => async () => { await transcribeOne(r.ok!); })); return f ? `${needTranscribe.length - f} transcribed, ${f} failed (see the questions below).` : `${needTranscribe.length} answer(s) transcribed.`; })}>
                 <FileText /> {needTranscribe.length ? `Transcribe ${needTranscribe.length} answer${needTranscribe.length === 1 ? "" : "s"}` : "All answers transcribed"}
               </Button>
             </div>
             <div className="grid gap-3 content-start">
               <p className="text-sm font-medium flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />Answer feedback (local language model)</p>
-              <p className="text-xs text-muted">AI Mode: {aiMode.label}. {aiVerified ? "" : "Run “Test Free AI” in AI Settings on this device first."}</p>
+              <p className="text-xs text-muted">AI Mode: {aiMode.label}. Transcribes first when needed. The first run downloads the model (about 1 GB, once per browser).</p>
+              {!aiUsable && <Notice tone="warn" title="This device cannot run the free local AI">{aiSupport?.reason} Open this page in a recent Chrome or Edge on a laptop or desktop with a graphics card.</Notice>}
               <AiProgress />
-              <Button variant="secondary" disabled={busy || !!bulk || !needAnalyse.length || !aiVerified}
-                onClick={() => void run(async () => { const f = await runBulk("Analysing", needAnalyse.map((r) => () => analyseOne(r.ok!, r.q))); return f ? `${needAnalyse.length - f} analysed, ${f} failed.` : `${needAnalyse.length} answer(s) analysed.`; })}>
-                <Sparkles /> {needAnalyse.length ? `Analyse ${needAnalyse.length} answer${needAnalyse.length === 1 ? "" : "s"}` : "Nothing new to analyse"}
+              <Button disabled={busy || !!bulk || !needAnalyse.length || !aiUsable}
+                onClick={() => void run(async () => { const f = await runBulk("Getting AI feedback", needAnalyse.map((r) => () => feedbackOne(r.ok!, r.q))); return f ? `${needAnalyse.length - f} answer(s) got feedback, ${f} failed (see the questions below).` : `AI feedback ready for ${needAnalyse.length} answer(s).`; })}>
+                <Sparkles /> {needAnalyse.length ? `Get AI feedback for ${needAnalyse.length} answer${needAnalyse.length === 1 ? "" : "s"}` : "All answers have feedback"}
               </Button>
               <p className="text-xs text-muted">Rubric {RUBRIC_VERSION}: relevance, content, clarity and completeness are scored by the model with a written reason; delivery is calculated from measured audio timing only.</p>
             </div>
@@ -327,7 +353,7 @@ export default function InterviewAnalysis() {
                   <p className="font-medium text-ink">{r.q.question_text}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                     <Badge tone={ANSWERED.has(r.q.state) ? "ok" : "neutral"}>{ANSWERED.has(r.q.state) ? (r.q.state === "timed_out" ? "Answered (time up)" : "Answered") : r.q.state.replace("_", " ")}</Badge>
-                    {r.ok ? <Badge tone="gold">{r.ok.has_video ? <Film className="size-3" /> : <Mic className="size-3" />} {r.ok.has_video ? "Video" : "Recorded"} {sec(r.ok.recorded_duration_ms)}</Badge> : r.rec ? <Badge tone="warn"><AlertTriangle className="size-3" /> Upload {r.rec.upload_status}</Badge> : <Badge><MicOff className="size-3" /> No recording</Badge>}
+                    {r.ok ? <Badge tone="gold">{r.ok.has_video ? <Film className="size-3" /> : <Mic className="size-3" />} {r.ok.has_video ? "Video" : "Recorded"} {sec(r.ok.recorded_duration_ms)}</Badge> : r.rec ? <Badge tone="warn"><AlertTriangle className="size-3" /> {r.rec.upload_status === "failed" ? "Upload failed" : "Waiting for student's device"}</Badge> : <Badge><MicOff className="size-3" /> No recording</Badge>}
                     {r.ok?.speech_duration_ms != null && <Badge>Speech {sec(r.ok.speech_duration_ms)}{r.ok.speech_is_estimate ? " (est.)" : ""}</Badge>}
                     {r.an?.overall_practice_score != null && <Badge tone="accent">Practice score {r.an.overall_practice_score}</Badge>}
                     {r.tr?.transcription_status === "completed" && <Badge tone="info">Transcribed</Badge>}
@@ -337,7 +363,7 @@ export default function InterviewAnalysis() {
               </summary>
               <div className="border-t border-line p-4 sm:p-5 grid gap-5">
                 {!r.ok ? (
-                  <p className="text-sm text-muted">{r.rec ? "The recording for this answer did not finish uploading." : "Audio recording was not available for this question."} No speaking time or AI analysis is shown without a recording.</p>
+                  <p className="text-sm text-muted">{r.rec ? "This recording has not reached the server yet. It is still on the student's device and is sent automatically the next time they open their interview link on that device (within 7 days)." : "Audio recording was not available for this question."} No speaking time or AI analysis is shown without a recording.</p>
                 ) : (
                   <>
                     {r.ok.has_video
@@ -345,19 +371,19 @@ export default function InterviewAnalysis() {
                       : <AudioPlayer label={`answer to question ${r.q.position + 1}`} load={loaderFor(r.ok)} />}
                     <KeyValue items={[
                       ["Allowed answer time", sec(r.ok.answer_window_ms)],
-                      ["Recorded audio", `${sec(r.ok.recorded_duration_ms)}${r.ok.is_partial ? " (partial: resumed after a refresh)" : ""}`],
+                      [r.ok.has_video ? "Recorded video" : "Recorded audio", `${sec(r.ok.recorded_duration_ms)}${r.ok.is_partial ? " (partial: resumed after a refresh)" : ""}`],
                       ["Actual speech", r.ok.speech_duration_ms == null ? "Measured when the audio is first played or transcribed" : `${sec(r.ok.speech_duration_ms)}${r.ok.speech_is_estimate ? " (estimate: speech and background noise were not clearly separated)" : ""}`],
                       ["Silence / non-speech", sec(r.ok.silence_duration_ms)],
                       ["Words · speaking rate", r.words != null ? `${r.words} words${r.wpm != null ? ` · ${r.wpm} wpm` : ""}` : "Needs transcript"],
                     ]} />
                     <TranscriptBlock tr={r.tr} busy={itemBusy === `t-${key}`} error={itemError[`t-${key}`]}
-                      onTranscribe={() => void runItem(`t-${key}`, () => transcribeOne(r.ok!))}
+                      onTranscribe={() => void runItem(`t-${key}`, async () => { await transcribeOne(r.ok!); })}
                       onSave={(text) => void runItem(`e-${key}`, async () => {
                         const { error: e } = await createClient().from("interview_transcripts").update({ transcript_text: text, word_count: wordCount(text), reviewed_at: new Date().toISOString(), reviewed_by: user!.id, updated_at: new Date().toISOString() }).eq("id", r.tr!.id);
                         if (e) throw new Error(e.message);
                       })} />
-                    <AnalysisBlock an={r.an} stale={!!r.an && !!r.tr && r.an.transcript_snapshot !== r.tr.transcript_text} canRun={r.tr?.transcription_status === "completed" && !!aiVerified}
-                      busy={itemBusy === `a-${key}`} error={itemError[`a-${key}`]} onRun={() => void runItem(`a-${key}`, () => analyseOne(r.ok!, r.q))} />
+                    <AnalysisBlock an={r.an} stale={!!r.an && !!r.tr && r.an.transcript_snapshot !== r.tr.transcript_text} canRun={aiUsable && r.tr?.transcription_status !== "no_speech"}
+                      busy={itemBusy === `a-${key}`} error={itemError[`a-${key}`]} onRun={() => void runItem(`a-${key}`, () => feedbackOne(r.ok!, r.q))} />
                   </>
                 )}
               </div>
@@ -418,8 +444,8 @@ function AnalysisBlock({ an, stale, canRun, busy, error, onRun }: { an: An | und
       <div className="flex flex-wrap items-center gap-2">
         <p className="font-display font-semibold flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />AI practice feedback</p>
         {stale && <Badge tone="warn">Transcript changed since analysis</Badge>}
-        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || !canRun} onClick={onRun} title={canRun ? undefined : "Needs a transcript and a tested local AI on this device"}>
-          {busy ? <><Spinner /> Analysing…</> : an ? "Analyse again" : "Analyse"}
+        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || !canRun} onClick={onRun} title={canRun ? undefined : "This device cannot run the local AI, or the recording has no speech"}>
+          {busy ? <><Spinner /> Working…</> : an ? "Analyse again" : "Get AI feedback"}
         </Button>
       </div>
       {error && <Notice tone="danger" title="Analysis failed">{error}</Notice>}

@@ -89,8 +89,9 @@ async function audioTarget(db: SupabaseClient, inv: Inv, sessionId: string | nul
   const { data: q } = await db.from("interview_session_questions")
     .select("id, answer_seconds, answer_started_at, state").eq("session_id", s.id).eq("position", position as number).maybeSingle();
   if (!q || !q.answer_started_at) return { error: "This question has no answer to record." };
-  // Uploads are accepted for a limited time after the answer began.
-  if (Date.now() - new Date(q.answer_started_at).getTime() > (q.answer_seconds + 6 * 3600) * 1000) return { error: "Upload window closed." };
+  // Uploads are accepted for a limited time after the answer began (recordings left on
+  // the device by an interrupted interview are sent the next time the link is opened).
+  if (Date.now() - new Date(q.answer_started_at).getTime() > (q.answer_seconds + 7 * 24 * 3600) * 1000) return { error: "Upload window closed." };
   return { session: s, question: q };
 }
 
@@ -185,6 +186,9 @@ Deno.serve(async (req) => {
         const { data: course } = await db.from("courses").select("name").eq("id", inv.course_id).single();
         const { data: last } = await db.from("interview_sessions").select("status, completed_at, duration_seconds, question_count")
           .eq("invitation_id", inv.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        // This link's recent sessions: the browser sends any answers still stored on the device.
+        const { data: recent } = await db.from("interview_sessions").select("id")
+          .eq("invitation_id", inv.id).eq("audio_consent", true).order("created_at", { ascending: false }).limit(20);
         const { count: completedAttempts } = await db.from("interview_sessions").select("id", { count: "exact", head: true })
           .eq("invitation_id", inv.id).eq("status", "completed");
         return json(req, {
@@ -192,6 +196,7 @@ Deno.serve(async (req) => {
           session: active ? await sessionPayload(db, active) : null,
           lastSession: last ?? null,
           completedAttempts: completedAttempts ?? 0,
+          sessionIds: (recent ?? []).map((r) => r.id as string),
           serverNow: Date.now(),
         });
       }

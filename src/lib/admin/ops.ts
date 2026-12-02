@@ -485,3 +485,45 @@ export async function deleteSessionAudio(sessionIds: string[]): Promise<number> 
   if (error) fail("Could not delete the recordings.");
   return recs.length;
 }
+
+/** Leading bytes of each accepted recording container (same rules as the invite function). */
+function recordingSignatureOk(mime: string, b: Uint8Array) {
+  const ascii = (o: number, n: number) => String.fromCharCode(...b.slice(o, o + n));
+  if (b.length < 12) return false;
+  switch (mime) {
+    case "audio/webm": case "video/webm": return b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3;
+    case "audio/ogg": return ascii(0, 4) === "OggS";
+    case "audio/mp4": case "video/mp4": return ascii(4, 4) === "ftyp";
+    case "audio/wav": return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE";
+    case "audio/mpeg": return ascii(0, 3) === "ID3" || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0);
+    case "audio/aac": return b[0] === 0xff && (b[1] & 0xf6) === 0xf0;
+    default: return false;
+  }
+}
+
+/**
+ * A recording stays "pending" when the file reached storage but the student's page closed
+ * before the final confirmation. Checks such files in storage and marks valid ones uploaded.
+ * Returns how many were recovered. Files that are not in storage stay pending: they can only
+ * come from the student's device, which sends them the next time the link is opened there.
+ */
+export async function reconcilePendingRecordings(recs: Array<{ id: string; storage_path: string; mime_type: string; upload_status: string; created_at: string }>): Promise<number> {
+  const s = db();
+  let fixed = 0;
+  for (const r of recs) {
+    if (r.upload_status === "uploaded" || Date.now() - new Date(r.created_at).getTime() < 60_000) continue;
+    const folder = r.storage_path.split("/").slice(0, -1).join("/");
+    const name = r.storage_path.split("/").pop()!;
+    const { data: list } = await s.storage.from("interview-audio").list(folder, { search: name, limit: 5 });
+    const obj = list?.find((o) => o.name === name);
+    const size = Number((obj?.metadata as { size?: number } | undefined)?.size ?? 0);
+    if (!obj || size <= 0) continue;
+    const { data: signed } = await s.storage.from("interview-audio").createSignedUrl(r.storage_path, 60);
+    if (!signed) continue;
+    const head = await fetch(signed.signedUrl, { headers: { Range: "bytes=0-31" } }).then((x) => (x.ok ? x.arrayBuffer() : null)).catch(() => null);
+    if (!head || !recordingSignatureOk(r.mime_type, new Uint8Array(head))) continue;
+    const { error } = await s.from("interview_answer_recordings").update({ upload_status: "uploaded", uploaded_at: new Date().toISOString(), file_size: size }).eq("id", r.id);
+    if (!error) fixed++;
+  }
+  return fixed;
+}

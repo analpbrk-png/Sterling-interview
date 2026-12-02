@@ -48,6 +48,12 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   });
 }
 
+/** Session ids that still have answers waiting on this device. */
+export async function storedSessionIds(): Promise<string[]> {
+  const all = (await tx<Stored[]>("readonly", (s) => s.getAll() as IDBRequest<Stored[]>)) ?? [];
+  return [...new Set(all.map((x) => x.sessionId))];
+}
+
 export class AudioUploadQueue {
   private items: Stored[] = [];
   private failed: Stored[] = [];

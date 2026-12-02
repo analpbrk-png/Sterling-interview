@@ -7,6 +7,7 @@ import { Badge, Button, Card, Field, IconTile, Input, Notice, Spinner, Textarea,
 import { InterviewRunner, type RunnerApi, type RunnerQuestion } from "@/components/interview/interview-runner";
 import { parseSessionConfig } from "@/lib/interview/config";
 import { sanitiseResumeContext, type ResumeContext } from "@/lib/ai/context";
+import { AudioUploadQueue, storedSessionIds } from "@/lib/interview/audio-uploads";
 import { audioUploadApi, inviteApi, InviteError, readTokenFromLocation, recordingModeOf, type OpenResult, type RecordingMode, type ServerSession } from "@/lib/invite/api";
 
 type Step = "loading" | "invalid" | "welcome" | "cv" | "preparing" | "interview" | "finished" | "exited";
@@ -69,6 +70,7 @@ export function InviteFlow() {
   const [info, setInfo] = useState<OpenResult["invitation"] | null>(null);
   const [lastSession, setLastSession] = useState<OpenResult["lastSession"]>(null);
   const [completedAttempts, setCompletedAttempts] = useState(0);
+  const [linkSessions, setLinkSessions] = useState<string[]>([]);
   const [session, setSession] = useState<{ data: ServerSession; questions: RunnerQuestion[] } | null>(null);
   const api = useMemo(() => (token ? inviteApi(token) : null), [token]);
   const [consent, setConsent] = useState<RecordingMode | null>(null);
@@ -85,6 +87,7 @@ export function InviteFlow() {
       setConsent(recordingModeOf(res.invitation));
       setLastSession(res.lastSession);
       setCompletedAttempts(res.completedAttempts ?? 0);
+      setLinkSessions(res.sessionIds ?? []);
       if (res.session) {
         setSession({ data: res.session, questions: toRunnerQuestions(res.session, res.serverNow, receivedAt) });
         setStep("interview");
@@ -149,6 +152,27 @@ export function InviteFlow() {
       abandon: () => api.abandon(sid).then(() => undefined),
     };
   }, [api, session]);
+
+  // Answers recorded in an earlier, interrupted attempt may still be on this device
+  // (the student ended early, closed the tab, or started a new attempt). Send them now.
+  // Only this link's sessions are touched, and never the one the runner is uploading.
+  const activeId = step === "interview" ? session?.data.id : undefined;
+  useEffect(() => {
+    if (!token || !linkSessions.length) return;
+    const queues: AudioUploadQueue[] = [];
+    let cancelled = false;
+    // Short delay: an answer being stopped right now is written to the device first.
+    const timer = window.setTimeout(() => void storedSessionIds().then((ids) => {
+      if (cancelled) return;
+      for (const sid of ids) {
+        if (sid === activeId || !linkSessions.includes(sid)) continue;
+        const q = new AudioUploadQueue(sid, audioUploadApi(token, sid), () => {});
+        queues.push(q);
+        void q.restore();
+      }
+    }), 1500);
+    return () => { cancelled = true; window.clearTimeout(timer); queues.forEach((q) => q.dispose()); };
+  }, [token, linkSessions, activeId]);
 
   // One upload API per session, so re-renders never restart the upload queue.
   const sessionId = session?.data.id;

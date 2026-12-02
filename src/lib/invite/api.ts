@@ -86,6 +86,8 @@ export interface OpenResult {
   session: ServerSession | null;
   lastSession: { status: string; completed_at: string | null; duration_seconds: number | null; question_count: number } | null;
   completedAttempts: number;
+  /** This link's sessions with recording consent (for sending answers left on the device). */
+  sessionIds?: string[];
   serverNow: number;
 }
 
