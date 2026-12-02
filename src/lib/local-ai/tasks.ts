@@ -28,7 +28,7 @@ Rules:
 - Leave out names, contact details, dates of birth, nationality, religion, health, marital status, photos and identity numbers.
 - Keep each item short. Use empty lists or null when something is not in the CV.`;
 
-/** Extracts a structured academic/professional profile from CV text, on this device. */
+/** Extracts a structured academic/professional profile from CV text (redacted first) with the cloud AI. */
 export async function extractProfileLocally(cvText: string): Promise<ResumeContext> {
   const text = redactPersonalData(cvText).replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").slice(0, 6000);
   const raw = await chatJson<unknown>(EXTRACT_SYSTEM, `<cv>\n${text}\n</cv>`, PROFILE_SCHEMA, { temperature: 0, maxTokens: 700 });

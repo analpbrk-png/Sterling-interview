@@ -10,7 +10,7 @@ import { MODEL_LABEL } from "@/lib/local-ai/engine";
 import { EMPTY_RESUME_CONTEXT } from "@/lib/ai/context";
 import { Badge, Button, Card, Field, Input, LoadError, Loading, Notice, PageHeader, Select } from "@/components/ui";
 
-/** Course-level question generation with the free local AI. Results go to the bank as pending review. */
+/** Course-level question generation with the free cloud AI. Results go to the bank as pending review. */
 export default function Generate() {
   const { user } = useAuth();
   const { mode } = useAiMode();
@@ -30,7 +30,7 @@ export default function Generate() {
   }, []);
   if (loading && !data) return <Loading />;
   if (error || !data) return <LoadError error={error ?? "Not found"} />;
-  const aiReady = mode.label === "Free Local AI — Active";
+  const aiReady = mode.ready;
   const c = data.courses.find((x) => x.id === courseId);
 
   async function generate() {
@@ -42,7 +42,7 @@ export default function Generate() {
       const base = { profile: prof, previousQualification: background || null, university: u.name, country: u.country, course: c.name, verifiedModules: c.is_verified ? c.modules : [], verifiedFacts: [], avoid: data!.bank };
       const r = background ? await generateLocally({ ...base, kind: "personal", count }) : await generateLocally({ ...base, kind: "course", count });
       setDraft(r.accepted);
-      setMsg({ tone: "ok", text: `Generated ${r.accepted.length} question(s) on this device${r.rejected ? ` (${r.rejected} rejected by the quality checks)` : ""}.` });
+      setMsg({ tone: "ok", text: `Generated ${r.accepted.length} question(s)${r.rejected ? ` (${r.rejected} rejected by the quality checks)` : ""}.` });
     } catch (e) { setMsg({ tone: "danger", text: e instanceof Error ? e.message : "Generation failed." }); }
     finally { setBusy(false); }
   }
@@ -66,8 +66,8 @@ export default function Generate() {
       <PageHeader title="Generate questions with free AI" description={<Link href="/admin/questions/" className="inline-flex items-center gap-1 text-sm font-medium text-accent-fg hover:underline">← Question bank</Link>} />
       <Card className="p-5 sm:p-6 max-w-3xl grid gap-4">
         <div className="flex items-center gap-2"><Badge tone={mode.tone}>AI Mode: {mode.label}</Badge></div>
-        {!aiReady && <Notice tone="warn">Run “Test Free AI” in Settings on this device first.</Notice>}
-        <p className="text-sm text-muted">Runs on this device ({MODEL_LABEL}). Uses only the course&apos;s verified modules. Saved questions go to the bank as <strong>pending review</strong> and are restricted to that university. For a specific student, use “Personalised questions” on their record instead.</p>
+        {!aiReady && <Notice tone="warn">Cloud AI is not set up yet (AI Settings).</Notice>}
+        <p className="text-sm text-muted">Uses {MODEL_LABEL}. Uses only the course&apos;s verified modules. Saved questions go to the bank as <strong>pending review</strong> and are restricted to that university. For a specific student, use “Personalised questions” on their record instead.</p>
         <AiProgress />
         {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
         <div className="grid gap-3 sm:grid-cols-[2fr_1.2fr_90px]">

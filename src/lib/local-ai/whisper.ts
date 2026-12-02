@@ -1,90 +1,15 @@
 "use client";
 /**
- * Free, local speech-to-text for recorded answers (admin browser only).
+ * Speech-to-text for recorded answers, in the cloud (Groq Whisper large-v3 turbo by
+ * default) through the admin-only Supabase Edge Function `ai`. The browser decodes
+ * the stored recording to 16 kHz mono, packs it as WAV (much smaller than the video)
+ * and sends it; no model is downloaded to this device.
  *
- * Uses Whisper through Transformers.js (Apache-2.0), running on WebGPU when the
- * device supports it and on WebAssembly otherwise. The library is loaded from a
- * pinned CDN build at runtime (so it is not bundled into the static site) and the
- * model weights download once from the Hugging Face CDN and are cached by the
- * browser. Audio never leaves this device for transcription; no API key, no paid
- * service.
- *
- * This is speech recognition only. Question generation and answer feedback use the
- * separate WebLLM model in engine.ts.
+ * (The file keeps its old name so existing imports keep working.)
  */
-import { useSyncExternalStore } from "react";
+import { callAi } from "./engine";
 
-const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
-
-export const WHISPER_MODELS = {
-  "onnx-community/whisper-base.en": { label: "Whisper base (English, ~150 MB)" },
-  "onnx-community/whisper-small.en": { label: "Whisper small (English, more accurate, ~500 MB)" },
-} as const;
-export type WhisperModelId = keyof typeof WHISPER_MODELS;
-export const DEFAULT_WHISPER: WhisperModelId = "onnx-community/whisper-base.en";
-
-export interface WhisperStatus {
-  state: "idle" | "loading" | "ready" | "error";
-  progress: number;
-  text: string;
-  model: WhisperModelId | null;
-  device: "webgpu" | "wasm" | null;
-}
-
-let status: WhisperStatus = { state: "idle", progress: 0, text: "Not loaded", model: null, device: null };
-const listeners = new Set<() => void>();
-function set(p: Partial<WhisperStatus>) { status = { ...status, ...p }; listeners.forEach((l) => l()); }
-
-export function useWhisperStatus() {
-  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => status, () => status);
-}
-
-type Asr = (audio: Float32Array, opts: Record<string, unknown>) => Promise<{ text: string } | Array<{ text: string }>>;
-let asr: { model: WhisperModelId; run: Asr } | null = null;
-let loading: Promise<Asr> | null = null;
-
-// Import from a URL at runtime without the bundler trying to resolve it.
-const importUrl = new Function("u", "return import(u)") as (u: string) => Promise<Record<string, unknown>>;
-
-async function hasWebGpu() {
-  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
-  if (!gpu) return false;
-  try { return !!(await gpu.requestAdapter()); } catch { return false; }
-}
-
-export async function loadWhisper(model: WhisperModelId = DEFAULT_WHISPER): Promise<Asr> {
-  if (asr?.model === model) return asr.run;
-  if (loading && status.model === model) return loading;
-  loading = (async () => {
-    set({ state: "loading", progress: 0, text: "Loading speech recognition library…", model });
-    try {
-      const tf = await importUrl(TRANSFORMERS_URL) as { pipeline: (task: string, model: string, opts: Record<string, unknown>) => Promise<Asr>; env: { allowLocalModels: boolean } };
-      tf.env.allowLocalModels = false;
-      const device = (await hasWebGpu()) ? "webgpu" : "wasm";
-      set({ device, text: `Downloading ${WHISPER_MODELS[model].label} (${device === "webgpu" ? "WebGPU" : "WebAssembly"})…` });
-      const files = new Map<string, { loaded: number; total: number }>();
-      const run = await tf.pipeline("automatic-speech-recognition", model, {
-        device,
-        dtype: device === "webgpu" ? { encoder_model: "fp32", decoder_model_merged: "q4" } : "q8",
-        progress_callback: (p: { status: string; file?: string; loaded?: number; total?: number }) => {
-          if (p.status === "progress" && p.file && p.total) {
-            files.set(p.file, { loaded: p.loaded ?? 0, total: p.total });
-            const all = [...files.values()];
-            set({ progress: all.reduce((a, f) => a + f.loaded, 0) / Math.max(1, all.reduce((a, f) => a + f.total, 0)) });
-          }
-        },
-      });
-      asr = { model, run };
-      set({ state: "ready", progress: 1, text: `${WHISPER_MODELS[model].label} ready (${device === "webgpu" ? "WebGPU" : "WebAssembly"})` });
-      return run;
-    } catch (e) {
-      loading = null;
-      set({ state: "error", text: e instanceof Error ? e.message : "Could not load speech recognition." });
-      throw e;
-    }
-  })();
-  return loading;
-}
+export const STT_LABEL = "Cloud speech to text (Groq Whisper large-v3 turbo)";
 
 /** Decodes any browser-playable audio file to 16 kHz mono PCM (Whisper's input). */
 export async function decodeTo16kMono(data: ArrayBuffer): Promise<{ pcm: Float32Array; durationMs: number }> {
@@ -107,17 +32,41 @@ export async function decodeTo16kMono(data: ArrayBuffer): Promise<{ pcm: Float32
 
 export interface TranscriptResult { text: string; status: "completed" | "no_speech"; model: string }
 
+/** 16-bit PCM WAV for 16 kHz mono samples. */
+export function encodeWav(pcm: Float32Array, sampleRate = 16000): Blob {
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+/** Pieces of at most 10 minutes (about 19 MB as WAV), under the 25 MB upload limit. */
+export const MAX_PIECE_SECONDS = 600;
+
 /**
  * Transcribes real recorded audio. Returns "no_speech" instead of text when the
  * recording has (almost) no detected speech, because Whisper can produce words
  * from silence. The text is the model's raw output: it is not rewritten or
- * corrected into better English.
+ * corrected into better English. `hint` (course and university names) only helps spelling.
  */
-export async function transcribe(pcm: Float32Array, speechMs: number | null, model: WhisperModelId = DEFAULT_WHISPER): Promise<TranscriptResult> {
-  if (speechMs != null && speechMs < 700) return { text: "", status: "no_speech", model };
-  const run = await loadWhisper(model);
-  const out = await run(pcm, { chunk_length_s: 30, stride_length_s: 5, return_timestamps: false });
-  const raw = (Array.isArray(out) ? out.map((o) => o.text).join(" ") : out.text) ?? "";
+export async function transcribe(pcm: Float32Array, speechMs: number | null, hint = ""): Promise<TranscriptResult> {
+  if (speechMs != null && speechMs < 700) return { text: "", status: "no_speech", model: STT_LABEL };
+  const per = MAX_PIECE_SECONDS * 16000;
+  let raw = "";
+  let model = STT_LABEL;
+  for (let i = 0; i < pcm.length; i += per) {
+    const form = new FormData();
+    form.set("file", encodeWav(pcm.subarray(i, i + per)), "answer.wav");
+    if (hint) form.set("prompt", hint);
+    const r = await callAi<{ text: string; model: string }>(form);
+    raw += " " + r.text;
+    model = `${r.model} (cloud)`;
+  }
   const text = cleanTranscript(raw);
   return text ? { text, status: "completed", model } : { text: "", status: "no_speech", model };
 }

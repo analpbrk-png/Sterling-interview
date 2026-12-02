@@ -479,7 +479,7 @@ function ConsentCard({ value, onChange }: { value: RecordingMode | null; onChang
       </div>
       <ul className="grid gap-2 text-sm text-ink-2">
         <li>• If you agree, your answers are recorded, one recording per question, <strong>only while the answer timer runs</strong>. With video, your camera and microphone are recorded; with audio only, just your voice. Preparation time and the passport practice are <strong>never recorded</strong>.</li>
-        <li>• Recordings are stored privately and are available only to your authorised advisers, who may transcribe and review them with AI to give you practice feedback.</li>
+        <li>• Recordings are stored privately and are available only to your authorised advisers. To give you practice feedback, the sound of your answers is sent to an external AI service (Groq) that turns speech into text, and the text is reviewed by AI. Your recordings are not published or shared with anyone else.</li>
         <li>• Recordings are deleted after the retention period set by your adviser. You will not see scores or feedback during the interview. You can change this choice before any later attempt.</li>
       </ul>
       <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Recording choice">

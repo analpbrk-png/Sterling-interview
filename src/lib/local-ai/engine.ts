@@ -1,22 +1,23 @@
 "use client";
 /**
- * Free local AI: an open-source model (Qwen2.5-1.5B-Instruct, Apache-2.0)
- * running in the admin's browser through WebGPU with WebLLM. The model files
- * are downloaded once from the public Hugging Face CDN and cached by the
- * browser. Prompts and CV text never leave this device. Students never load it.
+ * Cloud AI (Groq free tier by default) reached through the admin-only Supabase
+ * Edge Function `ai`. Nothing is downloaded to the browser and the API key never
+ * leaves Supabase. The prompts, JSON schemas and every quality check stay in this
+ * app (tasks.ts, analyse.ts, checks.ts, rubric.ts, suggestions.ts); only the model
+ * call itself happens in the cloud.
+ *
+ * (The file keeps its old name so existing imports keep working.)
  */
 import { useSyncExternalStore } from "react";
-import type { MLCEngineInterface } from "@mlc-ai/web-llm";
+import { FunctionsHttpError } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
 
-export const MODEL_F16 = "Qwen2.5-1.5B-Instruct-q4f16_1-MLC";
-export const MODEL_F32 = "Qwen2.5-1.5B-Instruct-q4f32_1-MLC";
-export const MODEL_LABEL = "Qwen2.5-1.5B-Instruct (Apache-2.0)";
-const MIN_FREE_STORAGE = 1.6e9; // weights ~1 GB + headroom
+export const MODEL_LABEL = "Cloud AI (Groq, openai/gpt-oss-120b)";
 
 export type AiState = "idle" | "checking" | "unsupported" | "loading" | "ready" | "error";
 export interface AiStatus {
   state: AiState;
-  progress: number; // 0..1 while loading
+  progress: number;
   text: string;
   model: string | null;
   cached: boolean;
@@ -29,7 +30,7 @@ export interface Support {
   details: string;
 }
 
-let status: AiStatus = { state: "idle", progress: 0, text: "Not loaded", model: null, cached: false };
+let status: AiStatus = { state: "idle", progress: 0, text: "Not checked", model: null, cached: true };
 const listeners = new Set<() => void>();
 const set = (s: Partial<AiStatus>) => { status = { ...status, ...s }; listeners.forEach((l) => l()); };
 export const getStatus = () => status;
@@ -38,85 +39,73 @@ export function useLocalAi(): AiStatus {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, getStatus, getStatus);
 }
 
-/** Checks WebGPU, GPU features and free storage before anything is downloaded. */
-export async function checkSupport(): Promise<Support> {
-  const nav = navigator as Navigator & { gpu?: { requestAdapter(): Promise<GPUAdapterLike | null> }; deviceMemory?: number };
-  if (!nav.gpu) return { ok: false, reason: "This browser does not support WebGPU. Use a recent Chrome or Edge on a desktop or laptop.", model: null, details: "navigator.gpu missing" };
-  let adapter: GPUAdapterLike | null = null;
-  try { adapter = await nav.gpu.requestAdapter(); } catch { /* handled below */ }
-  if (!adapter) return { ok: false, reason: "No compatible graphics adapter was found (WebGPU is disabled or blocked on this device).", model: null, details: "requestAdapter() returned null" };
-  const f16 = adapter.features?.has("shader-f16") ?? false;
-  const maxBuf = adapter.limits?.maxStorageBufferBindingSize ?? 0;
-  if (maxBuf && maxBuf < 128 * 1024 * 1024) return { ok: false, reason: "This GPU's memory limits are too small for the local model.", model: null, details: `maxStorageBufferBindingSize=${maxBuf}` };
-  if (nav.deviceMemory && nav.deviceMemory < 4) return { ok: false, reason: "This device reports less than 4 GB of memory, which is not enough for the local model.", model: null, details: `deviceMemory=${nav.deviceMemory}` };
-  const model = f16 ? MODEL_F16 : MODEL_F32;
-  const { hasModelInCache } = await import("@mlc-ai/web-llm");
-  const cached = await hasModelInCache(model).catch(() => false);
-  if (!cached) {
-    const est = await navigator.storage?.estimate?.().catch(() => null);
-    if (est?.quota != null && est.quota - (est.usage ?? 0) < MIN_FREE_STORAGE) {
-      return { ok: false, reason: "Not enough free browser storage to download the model (about 1 GB needed).", model, details: `free=${Math.round((est.quota - (est.usage ?? 0)) / 1e6)} MB` };
-    }
-  }
-  set({ cached });
-  return { ok: true, reason: null, model, details: `${f16 ? "shader-f16" : "f32"}; ${nav.deviceMemory ? `${nav.deviceMemory} GB RAM` : "RAM unknown"}${cached ? "; model cached" : ""}` };
+export class AiError extends Error {
+  constructor(message: string, public code: string, public retryAfter = 0) { super(message); }
 }
-interface GPUAdapterLike { features?: { has(f: string): boolean }; limits?: { maxStorageBufferBindingSize?: number } }
 
-let engine: MLCEngineInterface | null = null;
-let loading: Promise<MLCEngineInterface> | null = null;
-
-export async function loadEngine(): Promise<MLCEngineInterface> {
-  if (engine) return engine;
-  if (loading) return loading;
-  loading = (async () => {
-    set({ state: "checking", text: "Checking this device…", progress: 0 });
-    const support = await checkSupport();
-    if (!support.ok || !support.model) {
-      set({ state: "unsupported", text: support.reason ?? "Unsupported device", model: null });
-      throw new Error(support.reason ?? "Unsupported device");
-    }
-    set({ state: "loading", model: support.model, text: status.cached ? "Loading the model from this browser's cache…" : "Downloading the model (about 1 GB, first time only)…" });
+/** Calls the `ai` function. Waits and retries when the free tier's per-minute limit is hit. */
+export async function callAi<T>(body: Record<string, unknown> | FormData): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    let res;
     try {
-      // Inference runs on the GPU via WebGPU; calls are asynchronous, so the page stays usable.
-      const { CreateMLCEngine } = await import("@mlc-ai/web-llm");
-      engine = await CreateMLCEngine(support.model, {
-        initProgressCallback: (r) => set({ progress: r.progress, text: r.text }),
-      });
-      set({ state: "ready", progress: 1, text: "Model loaded on this device", cached: true });
-      return engine;
+      res = await createClient().functions.invoke("ai", { body });
+    } catch {
+      throw new AiError("Could not reach the server. Check your connection and try again.", "network");
+    }
+    if (!res.error) return res.data as T;
+    if (!(res.error instanceof FunctionsHttpError)) throw new AiError("Could not reach the server. Check your connection and try again.", "network");
+    const payload = await res.error.context.json().catch(() => ({}));
+    const err = new AiError(payload.error ?? "The AI request failed.", payload.code ?? String(res.error.context.status), Number(payload.retryAfter ?? 0));
+    if (err.code === "rate_limited" && attempt < 6) {
+      const wait = Math.min(60, Math.max(3, err.retryAfter || 10));
+      set({ state: "loading", text: `Free-tier limit reached: waiting ${wait} s, then continuing…` });
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      set({ state: "ready", text: "Cloud AI ready" });
+      continue;
+    }
+    throw err;
+  }
+}
+
+let support: Promise<Support> | null = null;
+
+/** Asks the server whether cloud AI is configured. Nothing is downloaded. */
+export function checkSupport(): Promise<Support> {
+  support ??= (async () => {
+    set({ state: "checking", text: "Checking cloud AI…" });
+    try {
+      const s = await callAi<{ configured: boolean; chatModel: string; sttModel: string; provider: string }>({ action: "status" });
+      if (!s.configured) {
+        set({ state: "unsupported", text: "Cloud AI is not set up" });
+        return { ok: false, reason: "Cloud AI is not set up yet: add the GROQ_API_KEY secret in Supabase.", model: null, details: s.provider };
+      }
+      set({ state: "ready", text: "Cloud AI ready", model: s.chatModel });
+      return { ok: true, reason: null, model: s.chatModel, details: `${s.provider}: ${s.chatModel} (feedback), ${s.sttModel} (speech to text)` };
     } catch (e) {
-      engine = null;
-      set({ state: "error", text: e instanceof Error ? e.message : "The model could not be loaded." });
-      throw e;
-    } finally {
-      loading = null;
+      support = null; // try again next time
+      set({ state: "error", text: e instanceof Error ? e.message : "Could not check cloud AI." });
+      return { ok: false, reason: e instanceof Error ? e.message : "Could not check cloud AI.", model: null, details: "" };
     }
   })();
-  return loading;
+  return support;
 }
 
-/** Runs one chat completion constrained to a JSON schema and parses the result. */
+/** Kept for callers that "load" the AI first: there is nothing to load, only a status check. */
+export async function loadEngine(): Promise<void> {
+  const s = await checkSupport();
+  if (!s.ok) throw new Error(s.reason ?? "Cloud AI is unavailable.");
+}
+
+/** Runs one chat completion constrained to a JSON schema (in the cloud) and returns the parsed JSON. */
 export async function chatJson<T>(system: string, user: string, schema: object, opts: { temperature?: number; maxTokens?: number } = {}): Promise<T> {
-  const eng = await loadEngine();
-  const res = await eng.chat.completions.create({
-    messages: [{ role: "system", content: system }, { role: "user", content: user }],
-    temperature: opts.temperature ?? 0.7,
-    max_tokens: opts.maxTokens ?? 900,
-    response_format: { type: "json_object", schema: JSON.stringify(schema) },
-  });
-  const text = res.choices[0]?.message?.content ?? "";
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error("The local model returned malformed output. Try again.");
-  }
+  const r = await callAi<{ data: T }>({ action: "chat", system, user, schema, temperature: opts.temperature ?? 0.7, maxTokens: opts.maxTokens ?? 900 });
+  return r.data;
 }
 
 // ---------------------------------------------------------------------------
-// "Verified on this device": set only after a real test generation passes.
+// "Tested": set after a real test generation passed (kept per browser).
 // ---------------------------------------------------------------------------
-const VERIFIED_KEY = "localAiVerified";
+const VERIFIED_KEY = "cloudAiVerified";
 export interface Verified { model: string; at: string; sample: string[] }
 
 export function getVerified(): Verified | null {

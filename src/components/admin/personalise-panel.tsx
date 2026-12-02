@@ -31,7 +31,7 @@ const lines = (v: string) => v.split(/\r?\n/).map((l) => l.trim()).filter(Boolea
 /**
  * Admin-side personalisation for one interview: read the CV, extract the
  * background and generate personalised + course questions with the free
- * local AI, review/edit/regenerate them, and save them to this interview only.
+ * cloud AI, review/edit/regenerate them, and save them to this interview only.
  */
 export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }: {
   invitationId: string;
@@ -83,7 +83,7 @@ export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }
   }, [inv, total]);
   if (!inv || !profile || !course) return <Card className="p-5 sm:p-6"><p className="text-sm text-muted">Loading personalisation…</p></Card>;
 
-  const aiReady = mode.label === "Free Local AI — Active";
+  const aiReady = mode.ready;
   const genBase = {
     profile, previousQualification: pq || null, university: course.university, country: course.country, course: course.name,
     verifiedModules: course.is_verified ? course.modules : [], verifiedFacts: course.facts, avoid: bankSample,
@@ -104,7 +104,7 @@ export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }
     const p = useAi ? await extractProfileLocally(text) : basicResumeExtract(text);
     setProfile(p);
     setRev2((r) => r + 1);
-    return useAi ? "Background extracted on this device with the free AI. Check it, then save." : "Background read with basic section detection. Check it, then save.";
+    return useAi ? "Background extracted with the free cloud AI. Check it, then save." : "Background read with basic section detection. Check it, then save.";
   });
 
   const saveProfile = (form: HTMLFormElement) => run("profile", async () => {
@@ -132,7 +132,7 @@ export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }
     const all = [...personal.accepted, ...courseQs.accepted];
     setDraft(all);
     const short = mix.personal + mix.course - all.length;
-    return `Generated ${all.length} question(s) on this device${personal.rejected + courseQs.rejected ? ` (${personal.rejected + courseQs.rejected} rejected by the quality checks)` : ""}.${short > 0 ? ` ${short} short: regenerate, or the bank fills the gap.` : ""} Review, then save.`;
+    return `Generated ${all.length} question(s)${personal.rejected + courseQs.rejected ? ` (${personal.rejected + courseQs.rejected} rejected by the quality checks)` : ""}.${short > 0 ? ` ${short} short: regenerate, or the bank fills the gap.` : ""} Review, then save.`;
   });
 
   const regenerateOne = (i: number) => run(`one-${i}`, async () => {
@@ -166,7 +166,7 @@ export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }
       </p>
       {!aiReady && (
         <Notice tone="warn">
-          {support && !support.ok ? `Free local AI is unavailable on this device: ${support.reason}` : "Free local AI has not been tested on this device yet (Settings → Test Free AI)."}{" "}
+          {support && !support.ok ? `Cloud AI is unavailable: ${support.reason}` : "Checking the cloud AI…"}{" "}
           Without saved AI questions, this interview uses the PDF question bank plus template questions built from the background below (labelled as templates, not AI).
         </Notice>
       )}
@@ -203,7 +203,7 @@ export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }
       <div className="grid gap-3 rounded-xl border border-line p-4">
         <p className="font-medium text-sm">2. Generate with free AI</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={!!busy || !aiReady} onClick={() => void generateAll()}>{busy === "generate" ? "Generating on this device…" : saved.length ? "Regenerate questions" : "Generate questions"}</Button>
+          <Button type="button" disabled={!!busy || !aiReady} onClick={() => void generateAll()}>{busy === "generate" ? "Generating…" : saved.length ? "Regenerate questions" : "Generate questions"}</Button>
           {draft && <Button type="button" variant="secondary" disabled={!!busy} onClick={() => void saveQuestions()}>{busy === "save" ? "Saving…" : `Save ${draft.length} question(s) to this interview`}</Button>}
           {draft && <Button type="button" variant="ghost" disabled={!!busy} onClick={() => setDraft(null)}>Discard draft</Button>}
         </div>
@@ -223,7 +223,7 @@ export function PersonalisePanel({ invitationId, adminId, cv, started, onSaved }
         )}
         {!draft && saved.length > 0 && (
           <div className="grid gap-2">
-            <p className="text-xs text-muted">Saved for this interview ({inv.personalised_model ?? "free local AI"}{inv.personalised_at ? `, ${new Date(inv.personalised_at).toLocaleString("en-GB")}` : ""}):</p>
+            <p className="text-xs text-muted">Saved for this interview ({inv.personalised_model ?? "AI"}{inv.personalised_at ? `, ${new Date(inv.personalised_at).toLocaleString("en-GB")}` : ""}):</p>
             <ul className="grid gap-1.5">{saved.map((s) => <li key={s.id} className="text-sm"><Badge tone={s.ai_kind === "personal" ? "accent" : "neutral"}>{s.ai_kind === "personal" ? "personalised" : "course"}</Badge> <span className="ml-1">{s.question_text}</span></li>)}</ul>
           </div>
         )}

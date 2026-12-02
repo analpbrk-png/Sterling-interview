@@ -21,19 +21,18 @@ Admin login → New interview → unique link → share link → student opens l
 | Website: admin panel and student interview page | **GitHub Pages**, static files built by **GitHub Actions** | Next.js static export. No server. |
 | Database, admin login, private CV storage, live updates | **Supabase** (backend) | Row level security on every table; private bucket; Realtime for the dashboard. |
 | Everything a student does (open link, upload CV, start, progress, finish) | **Supabase Edge Function `invite`** | Validates the link token on every call. Students have no direct database access. |
-| Free AI question generation / CV reading | **Admin's browser** (WebLLM + WebGPU) | Free, open-source model; nothing sent to an AI service. (Optional Anthropic support in Edge Functions remains if a key is set as a Supabase secret.) |
+| AI: CV reading, questions, transcripts, answer feedback | **Supabase Edge Function `ai`** → Groq free tier | Nothing downloaded in the browser; the API key is a Supabase secret. |
 | Deploying migrations and functions | **GitHub Actions** (`deploy-supabase.yml`) | Runs when `supabase/**` changes on `main` (needs secrets, see below). |
 
 GitHub Pages cannot run backend code, keep secrets, validate links or hold interview state, so all of that is in Supabase. No other website host is used.
 
-### Free AI personalisation (no paid API)
+### AI (free cloud tier, nothing downloaded)
 
-- **Engine:** [WebLLM](https://github.com/mlc-ai/web-llm) running **Qwen2.5-1.5B-Instruct** (Apache-2.0, 4-bit) in the **admin's browser** with WebGPU. No API key, no paid service, no inference server. The model (about 1 GB) downloads once from the public Hugging Face CDN and is cached by the browser. CV text and prompts never leave the admin's device; only the questions the admin saves are written to Supabase.
-- **Students never download the model.** Personalisation is prepared by the admin before the link is used.
-- **Settings → Free AI question generator** checks the device (WebGPU, GPU features, memory, free storage), shows download/initialisation progress, and runs **Test Free AI**: a real generation that must pass the quality checks. Only then does the AI Mode show "Free Local AI — Active" (per device). Other states: Initializing, Unsupported Device, Unavailable, Not tested yet.
-- **Per student (record page → Personalised questions):** "Extract from CV with free AI" reads the CV in the browser, removes contact details, and extracts qualifications, degree subject, academic interests, projects, experience, skills, career goal and an education gap only if the CV states one. Every extracted item must be supported by words in the CV, or it is dropped. The admin reviews and saves the background, then generates personalised + course questions, edits or regenerates individual ones, and saves them **to that interview only**.
-- **Quality checks on every generated question:** must be a real question addressed to the student; must refer to the student's actual background (personal) or the selected course/verified modules (course); no other university, money figures, unverified modules, or names of subjects/tools/companies that are not in the background or course facts; no near-duplicates.
-- **Fallback (stated, never disguised):** if the device cannot run the model or no AI questions were saved, interviews use the PDF question bank plus **template** questions built only from fields present in the reviewed background. These are stored with origin `template`, not `ai_generated`.
+- **Engine:** an OpenAI-compatible API, by default the **Groq free tier**: `openai/gpt-oss-120b` for CV reading, question generation and answer feedback, `whisper-large-v3-turbo` for speech to text. Calls go through the admin-only Edge Function `ai`; the key is the Supabase secret `GROQ_API_KEY` (optional: `AI_BASE_URL`, `AI_CHAT_MODEL`, `AI_STT_MODEL`). Browsers download no model.
+- **What is sent:** redacted CV text, prompts, transcripts, and the answer audio (as 16 kHz mono WAV) go to the AI provider. The student consent text says so.
+- **Unchanged:** all prompts, JSON schemas and quality checks (grounding against the CV, no invented names or numbers, rubric rules) run in the app exactly as before; only the model call moved.
+- **Free-tier limits** (per organisation, per minute and per day) apply; when hit, the app waits and continues by itself.
+- **Fallback:** if AI is not set up, interviews use the PDF question bank plus **template** questions built only from the reviewed background (origin `template`).
 
 ### Question mix
 

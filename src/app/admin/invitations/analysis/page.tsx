@@ -16,7 +16,7 @@ import { AudioPlayer, peaksFrom, type LoadedAudio } from "@/components/admin/ana
 import { VideoPlayer } from "@/components/admin/analysis/video-player";
 import type { GrammarCorrection } from "@/lib/analysis/suggestions";
 import { BarChart, CategoryChart } from "@/components/admin/analysis/charts";
-import { DEFAULT_WHISPER, decodeTo16kMono, transcribe, useWhisperStatus, WHISPER_MODELS, wordCount, type WhisperModelId } from "@/lib/local-ai/whisper";
+import { decodeTo16kMono, STT_LABEL, transcribe, wordCount } from "@/lib/local-ai/whisper";
 import { analyseAnswerLocally, suggestImprovementsLocally } from "@/lib/local-ai/analyse";
 import { useAiMode, AiProgress } from "@/components/admin/local-ai";
 import { MODEL_LABEL, setVerified } from "@/lib/local-ai/engine";
@@ -81,13 +81,13 @@ export default function InterviewAnalysis() {
   // Decoded audio cache: one download/decode per recording per page view.
   const pcmCache = useRef(new Map<string, { pcm: Float32Array; durationMs: number; blob: Blob }>());
   const [bulk, setBulk] = useState<{ label: string; done: number; total: number } | null>(null);
-  const [whisperModel, setWhisperModel] = useState<WhisperModelId>(DEFAULT_WHISPER);
   const [itemBusy, setItemBusy] = useState<string | null>(null);
   const [itemError, setItemError] = useState<Record<string, string>>({});
-  const whisper = useWhisperStatus();
   const { mode: aiMode, support: aiSupport } = useAiMode();
   // The model loads on demand; only a device known to be unsupported blocks feedback.
   const aiUsable = aiSupport?.ok !== false;
+  // Spelling hints for speech to text: names the student is likely to say.
+  const sttHint = data?.inv ? [(data.inv.courses as unknown as { name: string } | null)?.name, (data.inv.universities as unknown as { name: string } | null)?.name].filter(Boolean).join(", ") : "";
 
   const download = useCallback(async (rec: Rec) => {
     const hit = pcmCache.current.get(rec.id);
@@ -139,19 +139,19 @@ export default function InterviewAnalysis() {
     const s = createClient();
     try {
       const d = await download(rec);
-      const r = await transcribe(d.pcm, rec.speech_duration_ms, whisperModel);
+      const r = await transcribe(d.pcm, rec.speech_duration_ms, sttHint);
       const { error: e } = await s.from("interview_transcripts").upsert({
         recording_id: rec.id, transcript_text: r.text, machine_text: r.text, transcription_status: r.status, word_count: wordCount(r.text),
-        model_used: `${r.model} (Transformers.js)`, error: null, reviewed_at: null, reviewed_by: null, updated_at: new Date().toISOString(),
+        model_used: r.model, error: null, reviewed_at: null, reviewed_by: null, updated_at: new Date().toISOString(),
       }, { onConflict: "recording_id" });
       if (e) throw new Error(e.message);
       return { text: r.text, status: r.status };
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Transcription failed.";
-      await s.from("interview_transcripts").upsert({ recording_id: rec.id, transcript_text: "", transcription_status: "failed", error: msg.slice(0, 500), model_used: whisperModel, updated_at: new Date().toISOString() }, { onConflict: "recording_id" });
+      await s.from("interview_transcripts").upsert({ recording_id: rec.id, transcript_text: "", transcription_status: "failed", error: msg.slice(0, 500), model_used: STT_LABEL, updated_at: new Date().toISOString() }, { onConflict: "recording_id" });
       throw e;
     }
-  }, [download, whisperModel]);
+  }, [download, sttHint]);
 
   const view = useMemo(() => {
     if (!data?.session) return null;
@@ -189,7 +189,7 @@ export default function InterviewAnalysis() {
       grammar_corrections: sug?.grammar ?? [], improved_answer: sug?.improvedAnswer ?? null,
     }, { onConflict: "recording_id" });
     if (e) throw new Error(e.message);
-    // A real analysis ran on this device: the local AI is working here.
+    // A real analysis succeeded: cloud AI is working.
     setVerified({ model: MODEL_LABEL, at: new Date().toISOString(), sample: [] });
   }, [data, view]);
 
@@ -273,7 +273,7 @@ export default function InterviewAnalysis() {
     <>
       {header}
       <FlashBar flash={flash} />
-      <div className="mb-5"><Notice tone="info" title="Practice feedback, not an official evaluation">AI scores and feedback are an educational estimate from a free local model and a machine transcript. They do not predict admission, visa or interview outcomes, and they do not judge honesty, accent or personality.</Notice></div>
+      <div className="mb-5"><Notice tone="info" title="Practice feedback, not an official evaluation">AI scores and feedback are an educational estimate from a free cloud AI model and a machine transcript. They do not predict admission, visa or interview outcomes, and they do not judge honesty, accent or personality.</Notice></div>
 
       {noAudio && (
         <div className="mb-5"><Notice tone="neutral" title="Audio recording was not available for this interview.">
@@ -289,30 +289,25 @@ export default function InterviewAnalysis() {
         <StatCard label="Actual speaking" value={measured.length ? formatDuration(Math.round(totalSpeech / 1000)) : "—"} icon={Mic} tone="ok" hint={measured.length ? `${Math.round((totalSpeech / Math.max(1, totalRecorded)) * 100)}% of recorded time${anyEstimate ? " · estimate" : ""}` : "Needs recordings"} />
         <StatCard label="Avg speaking / answer" value={measured.length ? sec(totalSpeech / measured.length) : "—"} icon={Timer} tone="neutral" hint={measured.length ? `Silence ${formatDuration(Math.round(totalSilence / 1000))} total` : "—"} />
         <StatCard label="Avg speaking rate" value={wpms.length ? `${avg(wpms)} wpm` : "—"} icon={Gauge} tone="neutral" hint={wpms.length ? `${totalWords} words · ${wpms.length} answers` : "Needs transcripts"} />
-        <StatCard label="Transcribed" value={`${transcribed.length}/${uploaded.length || 0}`} icon={FileText} tone="info" hint="Local Whisper" />
+        <StatCard label="Transcribed" value={`${transcribed.length}/${uploaded.length || 0}`} icon={FileText} tone="info" hint="Cloud speech to text" />
         <StatCard label="AI practice score" value={overallScores.length ? avg(overallScores)! : "—"} icon={Sparkles} tone="gold" hint={overallScores.length ? `Based on ${overallScores.length} of ${uploaded.length} answers` : "Not assessed yet"} />
       </div>
 
       {!noAudio && (
-        <Section className="mb-6" icon={Wand2} title="Free local AI" description="Runs in this browser. Audio and transcripts are not sent to any AI service.">
+        <Section className="mb-6" icon={Wand2} title="AI feedback" description="Free cloud AI (Groq). Nothing is downloaded to this device. Answer audio and transcripts are sent to the AI service for processing.">
           <div className="grid gap-5 lg:grid-cols-2">
             <div className="grid gap-3 content-start">
-              <p className="text-sm font-medium flex items-center gap-2"><FileText className="size-4 text-accent-fg" />Speech to text (Whisper)</p>
-              <Select aria-label="Speech model" value={whisperModel} onChange={(e) => setWhisperModel(e.target.value as WhisperModelId)}>
-                {Object.entries(WHISPER_MODELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-              </Select>
-              {whisper.state === "loading" && <><ProgressBar value={whisper.progress * 100} label="Loading speech model" /><p className="text-xs text-muted">{Math.round(whisper.progress * 100)}% · {whisper.text}</p></>}
-              {whisper.state === "ready" && <p className="text-xs text-ok">{whisper.text}</p>}
-              {whisper.state === "error" && <Notice tone="danger" title="Speech recognition unavailable on this device">{whisper.text}. Recordings remain available for playback.</Notice>}
+              <p className="text-sm font-medium flex items-center gap-2"><FileText className="size-4 text-accent-fg" />Speech to text</p>
+              <p className="text-xs text-muted">{STT_LABEL}.</p>
               <Button variant="secondary" disabled={busy || !!bulk || !needTranscribe.length}
                 onClick={() => void run(async () => { const f = await runBulk("Transcribing", needTranscribe.map((r) => async () => { await transcribeOne(r.ok!); })); return f ? `${needTranscribe.length - f} transcribed, ${f} failed (see the questions below).` : `${needTranscribe.length} answer(s) transcribed.`; })}>
                 <FileText /> {needTranscribe.length ? `Transcribe ${needTranscribe.length} answer${needTranscribe.length === 1 ? "" : "s"}` : "All answers transcribed"}
               </Button>
             </div>
             <div className="grid gap-3 content-start">
-              <p className="text-sm font-medium flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />Answer feedback (local language model)</p>
-              <p className="text-xs text-muted">AI Mode: {aiMode.label}. Transcribes first when needed. The first run downloads the model (about 1 GB, once per browser).</p>
-              {!aiUsable && <Notice tone="warn" title="This device cannot run the free local AI">{aiSupport?.reason} Open this page in a recent Chrome or Edge on a laptop or desktop with a graphics card.</Notice>}
+              <p className="text-sm font-medium flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />Answer feedback</p>
+              <p className="text-xs text-muted">AI Mode: {aiMode.label}. Transcribes first when needed. The free tier has per-minute limits: large batches pause and continue by themselves.</p>
+              {!aiUsable && <Notice tone="warn" title="Cloud AI unavailable">{aiSupport?.reason}</Notice>}
               <AiProgress />
               <Button disabled={busy || !!bulk || !needAnalyse.length || !aiUsable}
                 onClick={() => void run(async () => { const f = await runBulk("Getting AI feedback", needAnalyse.map((r) => () => feedbackOne(r.ok!, r.q))); return f ? `${needAnalyse.length - f} answer(s) got feedback, ${f} failed (see the questions below).` : `AI feedback ready for ${needAnalyse.length} answer(s).`; })}>
@@ -444,7 +439,7 @@ function AnalysisBlock({ an, stale, canRun, busy, error, onRun }: { an: An | und
       <div className="flex flex-wrap items-center gap-2">
         <p className="font-display font-semibold flex items-center gap-2"><Sparkles className="size-4 text-accent-fg" />AI practice feedback</p>
         {stale && <Badge tone="warn">Transcript changed since analysis</Badge>}
-        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || !canRun} onClick={onRun} title={canRun ? undefined : "This device cannot run the local AI, or the recording has no speech"}>
+        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || !canRun} onClick={onRun} title={canRun ? undefined : "Cloud AI is not set up, or the recording has no speech"}>
           {busy ? <><Spinner /> Working…</> : an ? "Analyse again" : "Get AI feedback"}
         </Button>
       </div>

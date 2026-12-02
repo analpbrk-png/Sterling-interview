@@ -13,7 +13,7 @@ export default function AiSettings() {
   if (error || !data) return <LoadError error={error ?? "Not found"} onRetry={reload} />;
   return (
     <>
-      <PageHeader eyebrow="Configuration" title="AI settings" description="Free, local AI for CV reading and personalised questions. No paid API is required. Status shows “Active” only after a real test on this device." />
+      <PageHeader eyebrow="Configuration" title="AI settings" description="Free cloud AI (Groq) for CV reading, personalised questions, transcripts and answer feedback. Nothing is downloaded to this device." />
       <div className="max-w-5xl"><LocalAiPanel courses={data} /></div>
     </>
   );

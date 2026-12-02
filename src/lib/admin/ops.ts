@@ -430,7 +430,7 @@ export async function copyToClipboard(text: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Personalisation (free local AI runs in this browser; results saved here)
+// Personalisation (free cloud AI through the `ai` Edge Function; results saved here)
 // ---------------------------------------------------------------------------
 export async function downloadPrivateFile(path: string, name: string, mime: string): Promise<File> {
   const { data, error } = await db().storage.from("student-documents").download(path);

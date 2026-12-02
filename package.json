@@ -17,7 +17,6 @@
     "db:verify": "bash scripts/verify-db.sh"
   },
   "dependencies": {
-    "@mlc-ai/web-llm": "0.2.87",
     "@supabase/supabase-js": "2.119.2",
     "lucide-react": "1.78.0",
     "mammoth": "1.13.0",

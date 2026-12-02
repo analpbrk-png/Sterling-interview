@@ -68,7 +68,7 @@ export function CourseDocuments({ courseId, officialUrl, onAddModules }: { cours
         <div key={d.id} className="flex flex-wrap items-center gap-2 text-sm">
           <span className="flex-1 truncate">{d.file_name}</span>
           <button type="button" className="text-accent-fg" onClick={() => void open(d.storage_path)}>View</button>
-          <button type="button" className="text-accent-fg disabled:opacity-50" disabled={busy || mode.label !== "Free Local AI — Active"} onClick={() => void suggest(d)}>Suggest modules (free AI)</button>
+          <button type="button" className="text-accent-fg disabled:opacity-50" disabled={busy || !mode.ready} onClick={() => void suggest(d)}>Suggest modules (AI)</button>
           <button type="button" className="text-danger" onClick={() => void remove(d)}>Delete</button>
         </div>
       ))}
