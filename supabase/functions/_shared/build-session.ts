@@ -6,6 +6,8 @@ import { validateGenerated, type CandidateQuestion } from "./validate.ts";
 import { orderForInterview, selectBankQuestions, type BankQuestion } from "./select.ts";
 import { buildSessionConfig, type TemplateRow } from "./session-config.ts";
 
+const normText = (t: string | null | undefined) => (t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
 export class BuildError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
@@ -68,12 +70,26 @@ export async function buildSessionForInvitation(db: SupabaseClient, inv: Invitat
     .eq("is_active", true).eq("review_status", "approved").eq("country", university.country).eq("question_type", "question").is("invitation_id", null);
   const bank = (bankRows ?? []) as BankQuestion[];
 
-  const { data: previous } = await db.from("interview_sessions").select("id").eq("invitation_id", inv.id);
+  // Every earlier attempt of this student: what was asked, and how recently (higher = more recent).
+  const { data: previous } = await db.from("interview_sessions").select("id, created_at").eq("invitation_id", inv.id).order("created_at");
   const recentIds = new Set<string>();
+  const lastUsed = new Map<string, number>();
+  const usedTexts = new Map<string, number>();
   if (previous?.length) {
-    const { data: qs } = await db.from("interview_session_questions").select("question_id").in("session_id", previous.map((p) => p.id));
-    qs?.forEach((r) => r.question_id && recentIds.add(r.question_id));
+    const order = new Map(previous.map((p, i) => [p.id as string, i]));
+    const { data: qs } = await db.from("interview_session_questions").select("session_id, question_id, question_text").in("session_id", previous.map((p) => p.id));
+    for (const r of qs ?? []) {
+      const n = order.get(r.session_id) ?? 0;
+      if (r.question_id) { recentIds.add(r.question_id); lastUsed.set(r.question_id, Math.max(lastUsed.get(r.question_id) ?? -1, n)); }
+      const key = normText(r.question_text);
+      usedTexts.set(key, Math.max(usedTexts.get(key) ?? -1, n));
+    }
   }
+  const recentGroups = new Set(bank.filter((q) => recentIds.has(q.id) && q.similarity_group).map((q) => q.similarity_group as string));
+  /** Never-asked first, then the ones asked longest ago; random within each level. */
+  const leastRecent = <T extends { id?: string | null; question_text: string }>(items: T[]) =>
+    items.map((q) => [Math.random(), Math.max(q.id ? lastUsed.get(q.id) ?? -1 : -1, usedTexts.get(normText(q.question_text)) ?? -1), q] as const)
+      .sort((x, y) => x[1] - y[1] || x[0] - y[0]).map((x) => x[2]);
 
   // ---- Question mix for this interview (admin-configurable; 15 → 9 bank / 4 personal / 2 course) ----
   const total = inv.question_count ?? t.question_count;
@@ -88,7 +104,8 @@ export async function buildSessionForInvitation(db: SupabaseClient, inv: Invitat
     .select("id, origin, question_text, question_type, category_id, country, applicable_university_ids, is_active, review_status, is_sensitive, is_mandatory, similarity_group, prep_seconds, answer_seconds, submission_mode, ai_kind")
     .eq("invitation_id", inv.id).eq("review_status", "approved");
   const shuffle = <T,>(a: T[]) => a.map((x) => [Math.random(), x] as const).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
-  const planned = shuffle((plannedRows ?? []) as Array<BankQuestion & { ai_kind: string | null }>);
+  // Personalised questions saved for this student rotate too: unused ones first.
+  const planned = leastRecent((plannedRows ?? []) as Array<BankQuestion & { ai_kind: string | null }>);
   const personal: BankQuestion[] = aiEnabled ? planned.filter((q) => q.ai_kind === "personal").slice(0, personalN) : [];
   const courseAi: BankQuestion[] = planned.filter((q) => q.ai_kind === "course").slice(0, courseN);
 
@@ -115,7 +132,9 @@ export async function buildSessionForInvitation(db: SupabaseClient, inv: Invitat
   }
   if (aiEnabled && personal.length + aiQuestions.length < personalN) {
     const ctx = sanitiseResumeContext(inv.resume_context);
-    for (const tq of templateQuestions(ctx, inv.previous_qualification, course.name, personalN - personal.length - aiQuestions.length)) {
+    // Of all template questions this background allows, use the ones not asked in earlier attempts first.
+    const templates = leastRecent(templateQuestions(ctx, inv.previous_qualification, course.name, 20).map((tq) => ({ ...tq, id: null, question_text: tq.question })));
+    for (const tq of templates.slice(0, personalN - personal.length - aiQuestions.length)) {
       templateRows.push({
         id: null as unknown as string, origin: "template" as BankQuestion["origin"], question_text: tq.question, question_type: "question",
         category_id: tq.category, country: university.country, applicable_university_ids: [], is_active: false, review_status: "approved",
@@ -130,12 +149,12 @@ export async function buildSessionForInvitation(db: SupabaseClient, inv: Invitat
   const courseShort = courseN - courseAi.length;
   const courseBank = courseShort > 0
     ? take(selectBankQuestions(remaining().filter((q) => COURSE_CATS.has(q.category_id)).sort((a, b) => b.applicable_university_ids.length - a.applicable_university_ids.length), {
-        country: university.country, universityId: university.id, count: courseShort, includeSensitive: t.include_sensitive, recentIds,
+        country: university.country, universityId: university.id, count: courseShort, includeSensitive: t.include_sensitive, recentIds, recentGroups, lastUsed,
       }))
     : [];
   const personalFilled = personal.length + aiQuestions.length + templateRows.length;
   const bankCount = bankN + (personalN - personalFilled) + (courseShort - courseBank.length);
-  const general = take(selectBankQuestions(remaining(), { country: university.country, universityId: university.id, count: bankCount, includeSensitive: t.include_sensitive, recentIds }));
+  const general = take(selectBankQuestions(remaining(), { country: university.country, universityId: university.id, count: bankCount, includeSensitive: t.include_sensitive, recentIds, recentGroups, lastUsed }));
 
   const aiRows: BankQuestion[] = [];
   if (aiQuestions.length) {

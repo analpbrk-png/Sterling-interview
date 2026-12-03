@@ -23,8 +23,13 @@ export interface SelectOptions {
   universityId: string;
   count: number;
   includeSensitive: boolean;
-  /** Question ids asked in this application's recent sessions; avoided when possible. */
+  /** Question ids asked in this student's earlier attempts; avoided while fresh ones remain. */
   recentIds?: Set<string>;
+  /** Similarity groups asked before: a reworded version of an old question also counts as asked. */
+  recentGroups?: Set<string>;
+  /** When each question was last asked (higher = more recent attempt). Once the fresh ones run out,
+   *  the questions asked longest ago come back first, so the bank rotates instead of repeating. */
+  lastUsed?: Map<string, number>;
   random?: () => number;
 }
 
@@ -52,12 +57,16 @@ function shuffle<T>(arr: T[], random: () => number): T[] {
 /**
  * Picks approved bank questions for one session:
  * mandatory first, then a round-robin across categories so each interview is
- * varied, never two questions from the same similarity group, and recently
- * asked questions only when nothing fresh is left. Returned in interview order.
+ * varied, never two questions from the same similarity group. Questions from the
+ * student's earlier attempts (or rewordings of them) are used only when nothing
+ * fresh is left, and then the ones asked longest ago come first. Returned in interview order.
  */
 export function selectBankQuestions(bank: BankQuestion[], opts: SelectOptions): BankQuestion[] {
   const random = opts.random ?? Math.random;
   const recent = opts.recentIds ?? new Set<string>();
+  const recentGroups = opts.recentGroups ?? new Set<string>();
+  const lastUsed = opts.lastUsed ?? new Map<string, number>();
+  const asked = (q: BankQuestion) => recent.has(q.id) || lastUsed.has(q.id) || (!!q.similarity_group && recentGroups.has(q.similarity_group));
   const eligible = bank.filter((q) => isEligible(q, opts));
   const picked: BankQuestion[] = [];
   const usedGroups = new Set<string>();
@@ -73,13 +82,18 @@ export function selectBankQuestions(bank: BankQuestion[], opts: SelectOptions): 
 
   for (const preferFresh of [true, false]) {
     const byCategory = new Map<string, BankQuestion[]>();
-    for (const q of shuffle(eligible, random)) {
-      if (preferFresh && recent.has(q.id)) continue;
+    // Fresh pass: never asked before. Then: everything, least recently asked first.
+    const pool = preferFresh ? shuffle(eligible, random) : shuffle(eligible, random).sort((a, b) => (lastUsed.get(a.id) ?? -1) - (lastUsed.get(b.id) ?? -1));
+    for (const q of pool) {
+      if (preferFresh && asked(q)) continue;
       const list = byCategory.get(q.category_id) ?? [];
       list.push(q);
       byCategory.set(q.category_id, list);
     }
-    const categories = shuffle([...byCategory.keys()], random);
+    // In the second pass, start with the categories whose best question was asked longest ago.
+    const categories = preferFresh
+      ? shuffle([...byCategory.keys()], random)
+      : [...byCategory.keys()].sort((a, b) => (lastUsed.get(byCategory.get(a)![0].id) ?? -1) - (lastUsed.get(byCategory.get(b)![0].id) ?? -1));
     let progressed = true;
     while (picked.length < opts.count && progressed) {
       progressed = false;
