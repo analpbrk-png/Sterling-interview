@@ -1,4 +1,4 @@
-import { SterlingLogo } from "@/components/brand-mark";
+import { BrandBar, SterlingLogo } from "@/components/brand-mark";
 import { DISCLAIMER } from "@/config/brand";
 import { AuthProvider } from "@/components/auth-provider";
 
@@ -15,12 +15,13 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         </div>
         <p className="relative text-xs text-[#797365]">{DISCLAIMER}</p>
       </aside>
-      <div className="flex flex-col px-4 brand-backdrop pt-[env(safe-area-inset-top)]">
-        <header className="py-6 mx-auto w-full max-w-md lg:hidden"><SterlingLogo width={150} /></header>
-        <main className="flex-1 grid place-items-start sm:place-items-center">
+      <div className="flex flex-col brand-backdrop">
+        <BrandBar width={112} className="lg:hidden" innerClassName="max-w-md" />
+        <div className="h-6 lg:hidden" />
+        <main className="flex-1 grid place-items-start sm:place-items-center px-4">
           <div className="w-full max-w-md mx-auto pb-16 animate-rise"><AuthProvider>{children}</AuthProvider></div>
         </main>
-        <footer className="lg:hidden py-6 text-center text-xs text-muted">{DISCLAIMER}</footer>
+        <footer className="lg:hidden py-6 px-4 text-center text-xs text-muted">{DISCLAIMER}</footer>
       </div>
     </div>
   );

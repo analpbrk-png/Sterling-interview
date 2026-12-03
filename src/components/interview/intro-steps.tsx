@@ -72,7 +72,7 @@ export function IntroScreen(p: IntroProps) {
           <p>{p.prepSummary} When the answer timer starts, speak your answer out loud as if the interviewer were listening.</p>
           <ul className="grid gap-3 sm:grid-cols-3">
             {([[Lightbulb, "Find a quiet, well-lit place and keep this tab open."], [ShieldCheck, p.recordingVideo ? "Your answers are recorded as video with sound, only while each answer timer runs. Preparation time and these introduction steps are not recorded." : p.recording ? "Only the audio of your answers is recorded, while each answer timer runs. Your camera is never recorded." : "Camera and microphone are used live on your device only. Nothing is recorded or stored."], [BadgeCheck, p.recording ? "This is practice, not an official interview. Any feedback comes later from your adviser." : "This is practice, not an official interview. Nothing is assessed or scored."]] as const).map(([I, t]) => (
-              <li key={t} className="rounded-2xl border border-line bg-surface p-4 text-sm"><I aria-hidden className="size-5 text-accent-fg mb-2" strokeWidth={1.8} />{t}</li>
+              <li key={t} className="flex gap-3 sm:block rounded-2xl border border-line bg-surface p-3.5 sm:p-4 text-sm"><I aria-hidden className="size-5 shrink-0 text-accent-fg sm:mb-2" strokeWidth={1.8} /><span>{t}</span></li>
             ))}
           </ul>
           {p.speech.supported && (

@@ -84,6 +84,7 @@ export function AppShell({ user, children }: { user: AppUser; children: React.Re
         <div className="flex h-14 items-center gap-3 px-4">
           <button type="button" onClick={() => setOpen(true)} aria-label="Open navigation" aria-expanded={open} aria-controls="admin-drawer" className="-ml-2 grid h-10 w-10 place-items-center rounded-xl hover:bg-white/10"><Menu className="size-5" /></button>
           <Link href="/admin/" aria-label="Dashboard"><SterlingLogo width={104} className="on-dark" /></Link>
+          <Link href="/admin/invitations/new/" aria-label="New interview" className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl bg-gold-gradient px-3 text-[13px] font-semibold text-[#17150f]"><PlusCircle className="size-4" /> New</Link>
         </div>
         <div className="brand-rule opacity-80" />
       </header>

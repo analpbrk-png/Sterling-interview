@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { brand, DISCLAIMER } from "@/config/brand";
-import { SterlingLogo } from "@/components/brand-mark";
+import { BrandBar } from "@/components/brand-mark";
 import { ArrowRight, ShieldCheck, BookUser, CheckCircle2, ClipboardCheck, FileText, IdCard, Link2Off, Mic, PencilLine, RotateCcw, Sparkles, UploadCloud, Video, type LucideIcon } from "lucide-react";
 import { Badge, Button, Card, Field, IconTile, Input, Notice, Spinner, Textarea, cx } from "@/components/ui";
 import { InterviewRunner, type RunnerApi, type RunnerQuestion } from "@/components/interview/interview-runner";
@@ -16,22 +16,21 @@ const lines = (v: string) => v.split(/\r?\n/).map((l) => l.trim()).filter(Boolea
 
 function Frame({ children, step }: { children: React.ReactNode; step?: 1 | 2 | 3 }) {
   return (
-    <div className="min-h-dvh flex flex-col brand-backdrop pt-[env(safe-area-inset-top)]">
-      <header className="px-4 sm:px-6 py-4 sm:py-5 mx-auto w-full max-w-3xl flex items-center justify-between gap-4">
-        <SterlingLogo width={128} />
+    <div className="min-h-dvh flex flex-col brand-backdrop">
+      <BrandBar width={112} innerClassName="max-w-3xl justify-between">
         {step && (
-          <ol aria-label="Steps" className="flex items-center gap-1.5 text-xs text-muted">
+          <ol aria-label="Steps" className="ml-auto flex items-center gap-1.5 text-xs text-sidebar-muted">
             {["Welcome", "Background", "Interview"].map((l, i) => (
               <li key={l} className="flex items-center gap-1.5">
-                <span aria-current={step === i + 1 ? "step" : undefined} className={cx("grid h-6 w-6 place-items-center rounded-full text-[11px] font-semibold", step > i ? "bg-gold-gradient text-[#17150f]" : "bg-surface-3 text-muted")}>{i + 1}</span>
-                <span className={cx("hidden sm:inline", step === i + 1 && "text-ink font-medium")}>{l}</span>
-                {i < 2 && <span aria-hidden className="mx-1 h-px w-4 bg-line-strong" />}
+                <span aria-current={step === i + 1 ? "step" : undefined} className={cx("grid h-6 w-6 place-items-center rounded-full text-[11px] font-semibold", step > i ? "bg-gold-gradient text-[#17150f]" : "bg-white/10 text-sidebar-muted")}>{i + 1}</span>
+                <span className={cx("hidden sm:inline", step === i + 1 && "text-sidebar-ink font-medium")}>{l}</span>
+                {i < 2 && <span aria-hidden className="mx-1 h-px w-4 bg-white/15" />}
               </li>
             ))}
           </ol>
         )}
-      </header>
-      <main className="flex-1 px-4 sm:px-6 pb-12 mx-auto w-full max-w-3xl">{children}</main>
+      </BrandBar>
+      <main className="flex-1 px-4 sm:px-6 pt-2 pb-12 mx-auto w-full max-w-3xl">{children}</main>
       <footer className="py-5 text-center text-xs text-muted px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">{DISCLAIMER}</footer>
     </div>
   );

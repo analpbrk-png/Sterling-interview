@@ -55,3 +55,21 @@ export function BrandMark({ href = "/", compact = false, label = true }: { href?
     </Link>
   );
 }
+
+/**
+ * Full-width ink bar carrying the logo, with the gold rule underneath. Used on every
+ * page in light mode too, so the pale gold logo always sits on its proper dark ground.
+ */
+export function BrandBar({ children, width = 120, sticky = false, className, innerClassName }: {
+  children?: React.ReactNode; width?: number; sticky?: boolean; className?: string; innerClassName?: string;
+}) {
+  return (
+    <header className={cx("bg-sidebar text-sidebar-ink pt-[env(safe-area-inset-top)]", sticky && "sticky top-0 z-20", className)}>
+      <div className={cx("mx-auto flex h-14 sm:h-16 w-full max-w-5xl items-center gap-3 px-4 sm:px-6", innerClassName)}>
+        <SterlingLogo width={width} className="on-dark" />
+        {children}
+      </div>
+      <div className="brand-rule opacity-80" />
+    </header>
+  );
+}

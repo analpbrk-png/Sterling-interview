@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { CalendarClock, Inbox, Search } from "lucide-react";
+import { Inbox, Search } from "lucide-react";
 import { percent, stageLabel, STATUS_INFO, type ProgressRow } from "@/lib/admin/progress";
 import { RowActions } from "@/components/admin/link-actions";
 import { Badge, Card, EmptyState, Input, LinkButton, ProgressBar, Select, cx } from "@/components/ui";
@@ -96,31 +96,30 @@ export function InterviewsTable({ rows, run, busy, status, onStatus, showFilters
           </Card>
 
           {/* Mobile / tablet: cards */}
-          <ul className="grid gap-3 lg:hidden sm:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-3 lg:hidden sm:grid-cols-2">
             {shown.map((r) => (
               <li key={r.id}>
-                <Card className="p-4 grid gap-3.5">
+                <Card className="p-4 grid grid-cols-1 gap-3 min-w-0">
                   <div className="flex items-start gap-3">
                     <Avatar name={r.student_name} />
                     <Link href={`/admin/invitations/view/?id=${r.id}`} className="min-w-0 flex-1">
                       <p className="font-medium text-ink truncate">{r.student_name}</p>
-                      <p className="text-xs text-muted">ID {r.student_ref}</p>
+                      <p className="text-xs text-muted truncate">{r.course_name} · {r.university_name}</p>
                     </Link>
                     <Badge dot tone={STATUS_INFO[r.status].tone}>{STATUS_INFO[r.status].label}</Badge>
                   </div>
-                  <div className="text-sm">
-                    <p className="text-ink truncate">{r.university_name}</p>
-                    <p className="text-xs text-muted truncate">{r.course_name}</p>
-                  </div>
                   {r.total_questions ? (
-                    <div>
-                      <div className="flex justify-between text-xs"><span className="text-ink-2 tabular-nums">{r.completed_questions}/{r.total_questions} questions</span><span className="text-muted tabular-nums">{percent(r)}%</span></div>
-                      <ProgressBar className="mt-1.5" value={percent(r)} tone={r.status === "completed" ? "ok" : "accent"} label={`${r.student_name} progress`} />
+                    <div className="flex items-center gap-3">
+                      <ProgressBar className="flex-1" value={percent(r)} tone={r.status === "completed" ? "ok" : "accent"} label={`${r.student_name} progress`} />
+                      <span className="text-xs text-ink-2 tabular-nums">{r.completed_questions}/{r.total_questions}</span>
                     </div>
                   ) : null}
-                  <div className="flex items-center gap-2 text-xs text-muted"><CalendarClock className="size-3.5" />{stageLabel(r)} · {formatDate(r.created_at)}</div>
-                  {r.revoked_at && <p className="text-xs text-danger">Link revoked</p>}
-                  <div className="border-t border-line pt-3"><RowActions row={r} run={run} busy={busy} /></div>
+                  <div className="flex items-center gap-2">
+                    <p className="min-w-0 flex-1 truncate text-xs text-muted">
+                      {r.revoked_at ? <span className="text-danger">Link revoked · </span> : null}{stageLabel(r)} · {formatDate(r.created_at)}
+                    </p>
+                    <RowActions row={r} run={run} busy={busy} compact />
+                  </div>
                 </Card>
               </li>
             ))}

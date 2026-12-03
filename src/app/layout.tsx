@@ -7,10 +7,23 @@ import "./globals.css";
 const outfit = Outfit({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-outfit", display: "swap" });
 const poppins = Poppins({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-poppins", display: "swap" });
 
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
+
 export const metadata: Metadata = {
   title: { default: brand.name, template: `%s · ${brand.name}` },
   description: brand.tagline,
-  ...(process.env.NEXT_PUBLIC_BRAND_FAVICON_URL ? { icons: { icon: process.env.NEXT_PUBLIC_BRAND_FAVICON_URL } } : {}),
+  // The bird from the Sterling logo (public/brand/icons, cropped from the original logo).
+  icons: process.env.NEXT_PUBLIC_BRAND_FAVICON_URL
+    ? { icon: process.env.NEXT_PUBLIC_BRAND_FAVICON_URL }
+    : {
+        icon: [
+          { url: `${BASE_PATH}/brand/icons/favicon-32.png`, sizes: "32x32", type: "image/png" },
+          { url: `${BASE_PATH}/brand/icons/favicon-64.png`, sizes: "64x64", type: "image/png" },
+        ],
+        apple: `${BASE_PATH}/brand/icons/apple-touch-icon.png`,
+      },
+  manifest: `${BASE_PATH}/manifest.webmanifest`,
+  appleWebApp: { capable: true, title: "Sterling", statusBarStyle: "black-translucent" },
   robots: { index: false, follow: false },
   // Interview links carry a secret in the URL fragment; never leak page URLs to other sites.
   referrer: "no-referrer",

@@ -419,15 +419,15 @@ export function InterviewRunner({ brandName, session, questions, identity, api, 
 
 function TopBar({ label, progress, onEnd, sync }: { label: string; progress: number; onEnd: () => void; sync?: QueueStatus }) {
   return (
-    <header className="sticky top-0 z-10 bg-bg/85 backdrop-blur border-b border-line pt-[env(safe-area-inset-top)]">
+    <header className="sticky top-0 z-10 bg-sidebar text-sidebar-ink pt-[env(safe-area-inset-top)]">
       <div className="mx-auto max-w-5xl px-4 sm:px-6 h-14 sm:h-16 flex items-center gap-3 text-sm">
-        <SterlingLogo width={88} />
-        <span aria-hidden className="hidden sm:block h-5 w-px bg-line-strong" />
-        <span className="font-medium text-ink-2 whitespace-nowrap truncate">{label}</span>
+        <SterlingLogo width={88} className="on-dark" />
+        <span aria-hidden className="hidden sm:block h-5 w-px bg-white/15" />
+        <span className="font-medium text-sidebar-ink/90 whitespace-nowrap truncate">{label}</span>
         {sync === "retrying" && <Badge tone="warn" dot>Reconnecting…</Badge>}
-        <button type="button" onClick={onEnd} aria-label="End interview" className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 h-9 text-muted hover:text-danger hover:bg-danger-soft text-xs whitespace-nowrap"><LogOut className="size-4 sm:size-3.5" /><span className="hidden sm:inline">End interview</span></button>
+        <button type="button" onClick={onEnd} aria-label="End interview" className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 h-9 text-sidebar-muted hover:text-[#ff8a7a] hover:bg-white/10 text-xs whitespace-nowrap"><LogOut className="size-4 sm:size-3.5" /><span className="hidden sm:inline">End interview</span></button>
       </div>
-      <div className="h-1 bg-surface-3" role="progressbar" aria-label="Interview progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+      <div className="h-1 bg-white/10" role="progressbar" aria-label="Interview progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
         <div className="h-full bg-gold-gradient transition-[width] duration-700 ease-out" style={{ width: `${progress * 100}%` }} />
       </div>
     </header>

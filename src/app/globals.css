@@ -76,7 +76,7 @@
     --gold-fg: #f0d47e;
     --gold-soft: color-mix(in oklab, #fcd116 12%, transparent);
     --danger: #ff8a7a; --danger-soft: #34140f;
-    --warn: #f5c94a; --warn-soft: #2c2410;
+    --warn: #f5a54a; --warn-soft: #2e1e0c;
     --ok: #5fd39a; --ok-soft: #0f2a1c;
     --info: #a9b4ff; --info-soft: #1a1e36;
     --sidebar: #100f0b; --sidebar-2: #1c1a14;
@@ -91,7 +91,7 @@
   --ink: #f5f1e6; --ink-2: #cfc9b8; --muted: #979080; --line: #29261d; --line-strong: #3a3628;
   --accent: #d6ad45; --accent-hover: #e3bd5a; --accent-fg: #e8c972; --accent-soft: color-mix(in oklab, #d6ad45 15%, transparent);
   --gold-fg: #f0d47e; --gold-soft: color-mix(in oklab, #fcd116 12%, transparent);
-  --danger: #ff8a7a; --danger-soft: #34140f; --warn: #f5c94a; --warn-soft: #2c2410;
+  --danger: #ff8a7a; --danger-soft: #34140f; --warn: #f5a54a; --warn-soft: #2e1e0c;
   --ok: #5fd39a; --ok-soft: #0f2a1c; --info: #a9b4ff; --info-soft: #1a1e36;
   --sidebar: #100f0b; --sidebar-2: #1c1a14;
   --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -8px rgb(0 0 0 / 0.55);

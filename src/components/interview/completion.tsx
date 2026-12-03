@@ -3,7 +3,7 @@ import { confirmDialog } from "@/components/ui/dialog";
 import { Check, Clock3, GraduationCap, ListChecks, Mic, School } from "lucide-react";
 import type { UploadStatus } from "@/lib/interview/audio-uploads";
 import { Button, Card, Notice, ProgressBar } from "@/components/ui";
-import { SterlingLogo } from "@/components/brand-mark";
+import { BrandBar } from "@/components/brand-mark";
 import { formatDuration } from "@/lib/format";
 
 export interface CompletionData {
@@ -31,9 +31,9 @@ export function Completion({ data, universityName, courseName, onDone, onAgain, 
     { icon: Clock3, label: "Session duration", value: formatDuration(data.durationSeconds) },
   ];
   return (
-    <div className="min-h-dvh brand-backdrop flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <header className="px-4 sm:px-6 py-5 mx-auto w-full max-w-xl flex justify-center"><SterlingLogo width={150} /></header>
-      <main className="flex-1 grid place-items-center px-4 pb-12">
+    <div className="min-h-dvh brand-backdrop flex flex-col pb-[env(safe-area-inset-bottom)]">
+      <BrandBar width={112} innerClassName="max-w-xl justify-center" />
+      <main className="flex-1 grid place-items-center px-4 py-8 sm:py-12">
         <Card className="w-full max-w-xl overflow-hidden animate-rise">
           <div className="brand-rule" />
           <div className="p-6 sm:p-9 text-center">

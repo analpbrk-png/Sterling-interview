@@ -51,9 +51,9 @@ export function Section({ title, description, icon: Icon, actions, children, cla
   return (
     <Card className={cx("overflow-hidden", className)}>
       <div className="flex flex-wrap items-start gap-3 px-5 sm:px-6 pt-5 pb-4">
-        {Icon && <IconTile icon={Icon} />}
+        {Icon && <IconTile icon={Icon} tone="neutral" size="sm" />}
         <div className="min-w-0 flex-1">
-          <h2 className="text-[17px] font-semibold text-ink leading-tight">{title}</h2>
+          <h2 className="text-[16px] font-semibold text-ink leading-tight">{title}</h2>
           {description ? <p className="mt-1 text-sm text-muted">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
@@ -73,6 +73,7 @@ const tileTones = {
   info: "bg-info-soft text-info",
 } as const;
 export type TileTone = keyof typeof tileTones;
+const statDots: Record<TileTone, string> = { accent: "bg-accent", gold: "bg-gold", ok: "bg-ok", warn: "bg-warn", danger: "bg-danger", neutral: "bg-muted/60", info: "bg-info" };
 
 export function IconTile({ icon: Icon, tone = "accent", size = "md" }: { icon: LucideIcon; tone?: TileTone; size?: "sm" | "md" | "lg" }) {
   const s = size === "sm" ? "h-8 w-8 rounded-lg [&_svg]:size-4" : size === "lg" ? "h-14 w-14 rounded-2xl [&_svg]:size-7" : "h-10 w-10 rounded-xl [&_svg]:size-5";
@@ -82,20 +83,23 @@ export function IconTile({ icon: Icon, tone = "accent", size = "md" }: { icon: L
 export function StatCard({ label, value, icon, tone = "neutral", hint, active, onClick }: {
   label: string; value: ReactNode; icon: LucideIcon; tone?: TileTone; hint?: ReactNode; active?: boolean; onClick?: () => void;
 }) {
+  const Icon = icon;
   const inner = (
     <>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[13px] font-medium text-muted">{label}</p>
-        <IconTile icon={icon} tone={tone} size="sm" />
+      <div className="flex items-center gap-2">
+        <span aria-hidden className={cx("h-2 w-2 shrink-0 rounded-full", statDots[tone])} />
+        <p className="min-w-0 truncate text-[12px] sm:text-[13px] font-medium text-ink-2">{label}</p>
+        <Icon aria-hidden strokeWidth={1.8} className="ml-auto hidden sm:block size-4 shrink-0 text-muted/70" />
       </div>
-      <p className="mt-3 font-display text-[30px] leading-none font-semibold tabular-nums text-ink">{value}</p>
-      {hint ? <p className="mt-2 text-xs text-muted truncate">{hint}</p> : null}
+      <p className="mt-2.5 sm:mt-3 font-display text-[22px] sm:text-[28px] leading-none font-semibold tabular-nums text-ink">{value}</p>
+      {hint ? <p className="mt-2 hidden sm:block text-xs text-muted truncate">{hint}</p> : null}
+      {onClick ? <span aria-hidden className={cx("absolute inset-x-4 bottom-0 h-[3px] rounded-t-full bg-gold-gradient transition-opacity", active ? "opacity-100" : "opacity-0")} /> : null}
     </>
   );
   const cls = cx(
-    "relative w-full text-left rounded-2xl bg-surface border p-4 sm:p-5 shadow-[var(--shadow-card)] transition",
-    active ? "border-accent ring-4 ring-[var(--ring)]" : "border-line",
-    onClick && "hover:border-line-strong hover:-translate-y-0.5 cursor-pointer",
+    "relative w-full overflow-hidden text-left rounded-2xl bg-surface border p-3 sm:p-5 shadow-[var(--shadow-card)] transition",
+    active ? "border-accent/50" : "border-line",
+    onClick && "hover:border-line-strong cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--ring)]",
   );
   return onClick ? <button type="button" onClick={onClick} aria-pressed={active} className={cls}>{inner}</button> : <div className={cls}>{inner}</div>;
 }
